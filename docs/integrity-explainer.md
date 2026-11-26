@@ -4,6 +4,8 @@
 **Status:** Explainer published for discussion in the W3C JSON for Linking
 Data Community Group, and offered as input to the JSON-LD Working Group's
 work on context pinning (w3c/json-ld-syntax issue #422).
+**Update (2026-11-26):** the two implementation gaps disclosed in
+section 4 were closed the same day; see section 4.
 **Source specification:** jsonld-ex Security Extensions, `spec/security.md`
 section 3, with the formal property definition in `spec/vocabulary.md`
 section 15.1, in this repository.
@@ -233,39 +235,39 @@ HTTP/CoAP ETags from `@integrity` values for conditional requests
 `packages/python/tests/test_security.py` carries 29 test methods across
 five classes (compute, verify, integrity-context construction, allowlist,
 resource limits), including tamper-detection, malformed-string, and
-unsupported-algorithm cases. Beyond that, the evidence is thinner than a
-WG submission should present, in two specific ways:
+unsupported-algorithm cases. When this explainer was first published
+(2026-11-26), the evidence beyond the Python suite was thinner in two
+specific ways: there were no JS security tests, and the JS
+`computeIntegrity` serialized object contexts with plain `JSON.stringify`
+(insertion order) where Python hashes after sorted-key serialization
+(`json.dumps(..., sort_keys=True)`, per spec section 3.3), so the two
+implementations could produce different hashes for the same logical
+object context. **Both gaps were closed on 2026-11-26** (jsonld-ex
+commit 8430e38):
 
-1. **No JS security tests.** No test in `packages/js/src/__tests__/` or
-   `packages/js/test/` exercises `computeIntegrity` / `verifyIntegrity` /
-   `integrityContext`. The JS files named `*_parity.test.ts` (batch,
-   dataset, inference, merge, mqtt) test other features and are
-   within-language round-trip tests, not cross-language vectors.
-2. **A known cross-language divergence on object inputs.** Python hashes
-   an object context after sorted-key serialization
-   (`json.dumps(..., sort_keys=True)`, per spec section 3.3); the JS
-   `computeIntegrity` uses plain `JSON.stringify`, which preserves
-   insertion order. For string inputs the implementations agree; for
-   object inputs with differently ordered keys they can produce different
-   hashes for the same logical context. Until this is resolved, "two
-   interoperable implementations" is true for the remote-context (string)
-   path and not yet demonstrated for inline object contexts.
+1. The JS implementation now serializes object contexts byte-identically
+   to the Python rule (sorted keys, the same separators and string
+   escaping), and a JS security suite
+   (`packages/js/src/__tests__/security.test.ts`, 38 tests) exercises
+   `computeIntegrity` / `verifyIntegrity` / `integrityContext`.
+2. A shared machine-readable vector file
+   (`spec/test-vectors/integrity-vectors.json`, 23 cases: string and
+   object contexts across all three algorithms, tamper negatives, and
+   error cases), generated from the Python reference implementation, is
+   checked against both implementations. One residual limitation is
+   documented: JavaScript numbers cannot distinguish an integer-valued
+   float (`1.0`) from an integer (`1`), so such values hash as integers.
 
-**What a WG-grade public test suite requires** (the CR currency is two
-independent interoperable implementations per feature plus an open test
-suite):
+**What a WG-grade public test suite still requires** (the CR currency is
+two independent interoperable implementations per feature plus an open
+test suite):
 
-- Machine-readable vectors extracted from the Python suite and extended:
-  (context bytes or object, algorithm) to expected integrity string;
-  tampered-content negatives; malformed-string and unsupported-algorithm
-  error cases; allowlist decisions as (URL, config) to permitted/denied.
-- Processor-level cases in the JSON-LD test-suite manifest style used by
-  the WG's existing suites: a document, a stubbed fetched context, a
-  declared pin, and an expected outcome (successful expansion, or
-  rejection), so failures are attributable to the verification step.
-- The JS divergence fixed (sorted-key serialization, or the spec scoped
-  to byte inputs; see open question 1) and a JS security suite added, so
-  both implementations run the identical vector file.
+- Extending the vector file with allowlist decisions as (URL, config) to
+  permitted/denied, and processor-level cases in the JSON-LD test-suite
+  manifest style used by the WG's existing suites: a document, a stubbed
+  fetched context, a declared pin, and an expected outcome (successful
+  expansion, or rejection), so failures are attributable to the
+  verification step.
 - Publication as a standalone public repository under an open license,
   referenced from this explainer, so the suite is citable by the WG
   independently of the jsonld-ex repo.
