@@ -387,20 +387,20 @@ Each mechanism is independently optional. A processor MAY implement any combinat
 
 A standard JSON-LD 1.1 processor that does not implement the jsonld-ex security extensions will:
 
-- **`@integrity`**: Treat the context reference object `{"@id": "...", "@integrity": "..."}` as a context identified by the `@id` value. The `@integrity` property is ignored. The context is loaded and used without verification. This is semantically correct but not security-hardened — the document is processed normally, just without the tamper-detection guarantee.
+- **`@integrity`**: Reject a document whose context uses the reference object form `{"@id": "...", "@integrity": "..."}`. In JSON-LD 1.1 Context Processing, a map in a context position is a context definition, and its keys are passed to Create Term Definition, which aborts with a `keyword redefinition` error when a term is a keyword. `@id` is a keyword, so processing stops before the context is loaded, in both the direct-object and context-array positions (verified against jsonld.js 9.0.0 on 2026-11-29). The reference object form therefore requires an extended processor; a document using it is well-formed JSON but is not processable by a conforming JSON-LD 1.1 processor. The rejection is fail-closed, in that nothing is processed without verification, but it is an error, not graceful degradation. The `@integrity` member alone is not the cause: an object containing only `@integrity` is silently ignored by a 1.1 processor, because Create Term Definition returns early for a term that has the form of a keyword without being one. `@import` cannot carry the reference object form under JSON-LD 1.1 at all, since `@import` requires a string value; an object value fails with an `invalid @import value` error.
 - **Allowlists and resource limits**: These are processor configuration, not document-level keywords. Non-extended processors simply do not have these configurations and process all documents without restriction, which is the current JSON-LD 1.1 behavior.
 
-### 7.2 Graceful Degradation
+### 7.2 Compatibility Summary
 
-The security extensions degrade gracefully:
+The security extensions do not degrade gracefully in a non-extended processor, and this section states that plainly:
 
-- Documents with `@integrity` are valid JSON-LD with or without integrity verification.
-- No new keywords are required in the document for allowlists or resource limits — they are processor-side configurations.
+- A document that uses the `@integrity` reference object form is rejected by a JSON-LD 1.1 processor (section 7.1). Such documents require an extended processor.
+- No new keywords are required in the document for allowlists or resource limits; they are processor-side configurations, and they do not change how a non-extended processor handles a document.
 - A processor that implements only a subset of the security mechanisms still provides value for the mechanisms it does implement.
 
 ### 7.3 Migration Path
 
-Adopting the security extensions requires no changes to existing JSON-LD documents. Authors can add `@integrity` to context references incrementally, one context at a time. Processor operators can enable allowlists and resource limits independently.
+Authors can add `@integrity` to context references incrementally, one context at a time, but a document that uses the reference object form requires an extended processor (section 7.1), so incremental adoption applies within deployments whose processors implement the extension. Processor operators can enable allowlists and resource limits independently.
 
 ---
 

@@ -6,6 +6,10 @@ Data Community Group, and offered as input to the JSON-LD Working Group's
 work on context pinning (w3c/json-ld-syntax issue #422).
 **Update (2026-11-26):** the two implementation gaps disclosed in
 section 4 were closed the same day; see section 4.
+**Update (2026-11-29):** the JSON-LD 1.1 compatibility claim in
+section 2.1 was wrong and has been corrected; a conforming 1.1 processor
+rejects the reference object form. See section 2.1 and
+`spec/security.md` section 7.1.
 **Source specification:** jsonld-ex Security Extensions, `spec/security.md`
 section 3, with the formal property definition in `spec/vocabulary.md`
 section 15.1, in this repository.
@@ -69,8 +73,9 @@ unchanged (`spec/security.md` section 8.1). One divergence from SRI is
 explicit in the spec: SRI permits multiple space-separated hashes per
 resource; `@integrity` carries a single hash per context reference.
 
-The reference object form works in every context position, including as an
-element of a context array (`spec/security.md` section 3.4):
+Within an extended processor, the reference object form works in the
+context positions given in `spec/security.md` section 3.4, including as
+an element of a context array:
 
 ```json
 {
@@ -87,11 +92,16 @@ element of a context array (`spec/security.md` section 3.4):
 }
 ```
 
-A plain JSON-LD 1.1 processor that does not implement the extension treats
-the object as a context identified by `@id` and ignores `@integrity`, so
-documents degrade gracefully and remain valid JSON-LD (`spec/security.md`
-section 7.1). Adoption is incremental: an author can pin one context at a
-time (section 7.3).
+A plain JSON-LD 1.1 processor that does not implement the extension does
+not degrade gracefully on this form: it rejects the document with a
+`keyword redefinition` error, because `@id` is a keyword appearing in a
+context definition position (verified against jsonld.js 9.0.0 on
+2026-11-29; `spec/security.md` section 7.1, as corrected). The form
+therefore requires an extended processor, or a future JSON-LD processing
+rule that recognizes reference objects before term definition. Adoption
+is incremental among extended processors: an author can pin one context
+at a time (section 7.3). This correction was prompted by review on
+w3c/json-ld-syntax issue #422.
 
 ### 2.2 What it binds, and what it does not
 
