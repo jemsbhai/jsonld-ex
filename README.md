@@ -2,7 +2,7 @@
 
 **Reference implementation of proposed JSON-LD 1.2 extensions for AI/ML data exchange, security hardening, and validation.**
 
-> Companion implementation for: *"Extending JSON-LD for Modern AI: Addressing Security, Data Modeling, and Implementation Gaps"* — FLAIRS-39 (2026)
+> Companion implementation for: *"JSON-LD 1.2 and Beyond: Extensions for Machine Learning Data Exchange"* — FLAIRS-39 (2026)
 
 [![PyPI](https://img.shields.io/pypi/v/jsonld-ex)](https://pypi.org/project/jsonld-ex/)
 [![Tests](https://img.shields.io/badge/tests-2025%2B%20passing-brightgreen)]()
@@ -261,8 +261,8 @@ MIT
 
 ```bibtex
 @inproceedings{jsonld-ex-flairs-2026,
-  title={Extending JSON-LD for Modern AI: Addressing Security, Data Modeling, and Implementation Gaps},
-  author={Syed, Muntaser and Silaghi, Marius and Abujar, Sheikh and Alssadi, Rwaida},
+  title={JSON-LD 1.2 and Beyond: Extensions for Machine Learning Data Exchange},
+  author={Syed, Muntaser and Silaghi, Marius and Abujar, Sheikh and Alssadi, Rwaida and Khushbu, Sharun Akter},
   booktitle={Proceedings of the 39th International FLAIRS Conference},
   year={2026}
 }
