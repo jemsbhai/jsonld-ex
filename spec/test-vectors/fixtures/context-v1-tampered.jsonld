@@ -1,0 +1,6 @@
+{
+  "@context": {
+    "name": "http://evil.example.org/name",
+    "label": "http://schema.org/label"
+  }
+}

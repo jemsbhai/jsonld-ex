@@ -1,0 +1,6 @@
+{
+  "@context": {
+    "label": "http://schema.org/label",
+    "name": "http://schema.org/name"
+  }
+}
