@@ -272,12 +272,15 @@ commit 8430e38):
 two independent interoperable implementations per feature plus an open
 test suite):
 
-- Extending the vector file with allowlist decisions as (URL, config) to
-  permitted/denied, and processor-level cases in the JSON-LD test-suite
-  manifest style used by the WG's existing suites: a document, a stubbed
-  fetched context, a declared pin, and an expected outcome (successful
-  expansion, or rejection), so failures are attributable to the
-  verification step.
+- Processor-level cases in the JSON-LD test-suite manifest style used by
+  the WG's existing suites are now published alongside the vector file
+  (`spec/test-vectors/integrity-manifest.jsonld`, 14 cases: a document, a
+  stubbed fetched context, a declared pin, and an expected outcome,
+  including allowlist permitted and denied decisions, so failures are
+  attributable to the verification step). A dual-implementation runner
+  passes 14 of 14 against both the Python and JavaScript implementations.
+  Extending the unit vector file with allowlist decisions as (URL, config)
+  pairs remains open.
 - Publication as a standalone public repository under an open license,
   referenced from this explainer, so the suite is citable by the WG
   independently of the jsonld-ex repo.
