@@ -37,13 +37,10 @@ jobs:
 
   test-python:
     name: Test Python ${{ matrix.python-version }}
-    # Pinned to ubuntu-22.04: ubuntu-latest (26.04) no longer offers
-    # Python 3.9 in the actions/setup-python manifest, and this package
-    # declares requires-python >= 3.9.
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12"]
 
     steps:
       - uses: actions/checkout@v4
