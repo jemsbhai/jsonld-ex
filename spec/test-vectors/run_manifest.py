@@ -25,6 +25,17 @@ it with npm first.
 No network access is used: a stub loader maps the context URL to
 fixture bytes. Exit status is 0 only if every case passes in both
 implementations.
+
+Carrier cases (t15 onward) carry the pin in the document: the
+@context value is the context URL plus an integrity fragment
+(#integrity=<SRI>, w3c/json-ld-bp #82) or query parameter
+(?integrity=<SRI>, #96). Both processors pass the full URL, carrier
+intact, to the loader, so this runner's loader acts as the
+supporting loader those issues describe: split_carrier extracts the
+declared pin, the stub serves the bytes for the URL with the carrier
+removed (or, for the array case, the bytes a servedContexts map keys
+by the full request URL), and verify_integrity checks them
+byte-exactly before the parsed document is handed to the engine.
 """
 
 from __future__ import annotations
@@ -72,13 +83,42 @@ def error_chain_text(err: BaseException) -> str:
     return " | ".join(parts)
 
 
-def make_secure_loader(served: str, context_url: str, integrity: dict | None,
+def split_carrier(url: str) -> tuple[str, str | None]:
+    """Split an integrity carrier off a context URL.
+
+    Returns (fetch_url, declared_integrity_or_None). The fragment
+    form is ``#integrity=<SRI>`` (the whole fragment is the carrier);
+    the query form is an ``integrity=<SRI>`` parameter among any
+    others, which are preserved in the fetch URL. The value is taken
+    literally, not form-decoded.
+    """
+    declared = None
+    base, sep, frag = url.partition("#")
+    if sep and frag.startswith("integrity="):
+        declared = frag[len("integrity="):]
+        url = base
+    if "?" in url:
+        head, _, query = url.partition("?")
+        kept = []
+        for part in query.split("&"):
+            if part.startswith("integrity=") and declared is None:
+                declared = part[len("integrity="):]
+            else:
+                kept.append(part)
+        url = head + ("?" + "&".join(kept) if kept else "")
+    return url, declared
+
+
+def make_secure_loader(served_map: dict, integrity: dict | None,
                        allowlist: dict | None, counter: dict):
     """Compose the package's security functions into a PyLD loader.
 
     Mirrors createSecureDocumentLoader in the JavaScript package:
     allowlist first (no fetch on denial), then fetch, then integrity
-    verification over the exact served bytes.
+    verification over the exact served bytes. The declared pin comes
+    from the URL's integrity carrier when present (the loader is the
+    supporting loader of json-ld-bp #82/#96), else from the integrity
+    map keyed by the full request URL or by the fetch URL.
     """
 
     def loader(url, options=None):
@@ -88,10 +128,17 @@ def make_secure_loader(served: str, context_url: str, integrity: dict | None,
                 f"Allowed: {json.dumps(allowlist.get('allowed', []))}"
             )
         counter["n"] += 1
-        if url != context_url:
+        fetch_url, carrier = split_carrier(url)
+        if url in served_map:
+            served = served_map[url]
+        elif fetch_url in served_map:
+            served = served_map[fetch_url]
+        else:
             raise ValueError(f"stub loader: no fixture for {url}")
-        if integrity and url in integrity:
-            declared = integrity[url]
+        declared = carrier
+        if declared is None and integrity:
+            declared = integrity.get(url) or integrity.get(fetch_url)
+        if declared is not None:
             # verify_integrity raises ValueError("Invalid integrity
             # string: ...") itself for malformed or unsupported pins.
             if not verify_integrity(served, declared):
@@ -112,11 +159,14 @@ def make_secure_loader(served: str, context_url: str, integrity: dict | None,
 def run_expansion_python(entry: dict) -> tuple[str, str]:
     opts = entry.get("options", {})
     doc = read_fixture_json(entry["input"])
-    served = read_fixture(opts["servedContext"])
+    if opts.get("servedContexts"):
+        served_map = {u: read_fixture(rel)
+                      for u, rel in opts["servedContexts"].items()}
+    else:
+        served_map = {opts["contextUrl"]: read_fixture(opts["servedContext"])}
     counter = {"n": 0}
     loader = make_secure_loader(
-        served,
-        opts["contextUrl"],
+        served_map,
         opts.get("integrity"),
         opts.get("allowlist"),
         counter,

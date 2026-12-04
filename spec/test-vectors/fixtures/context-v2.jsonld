@@ -1,0 +1,6 @@
+{
+  "@context": {
+    "homepage": "http://schema.org/url",
+    "name": "http://schema.org/name"
+  }
+}

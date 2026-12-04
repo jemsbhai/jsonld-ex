@@ -86,21 +86,54 @@ function toJsAllowlist(cfg) {
   };
 }
 
+// Carrier cases (t15 onward) carry the pin in the document URL:
+// an #integrity=<SRI> fragment (json-ld-bp #82) or an ?integrity=<SRI>
+// query parameter (#96). jsonld.js passes the full URL, carrier
+// intact, to the loader, and createSecureDocumentLoader keys its
+// integrity map by that exact URL, so the package loader verifies
+// carrier pins natively. The stub only has to serve fixture bytes:
+// by full request URL when the case provides a servedContexts map,
+// else by the URL with the carrier stripped.
+function stripCarrier(url) {
+  let out = url;
+  const hashIdx = out.indexOf('#');
+  if (hashIdx >= 0 && out.slice(hashIdx + 1).startsWith('integrity=')) {
+    out = out.slice(0, hashIdx);
+  }
+  const qIdx = out.indexOf('?');
+  if (qIdx >= 0) {
+    const head = out.slice(0, qIdx);
+    const kept = out.slice(qIdx + 1).split('&')
+      .filter((part) => !part.startsWith('integrity='));
+    out = kept.length ? `${head}?${kept.join('&')}` : head;
+  }
+  return out;
+}
+
 async function runExpansion(entry) {
   const opts = entry.options ?? {};
   const doc = readFixtureJson(entry.input);
-  const served = readFixture(opts.servedContext);
+  const served = opts.servedContext ? readFixture(opts.servedContext) : null;
+  const servedMap = opts.servedContexts
+    ? new Map(Object.entries(opts.servedContexts)
+        .map(([u, rel]) => [u, readFixture(rel)]))
+    : null;
   let fetches = 0;
   const stubBaseLoader = async (url) => {
     fetches += 1;
-    if (url !== opts.contextUrl) {
+    let bytes;
+    if (servedMap && servedMap.has(url)) {
+      bytes = servedMap.get(url);
+    } else if (served !== null && stripCarrier(url) === opts.contextUrl) {
+      bytes = served;
+    } else {
       throw new Error(`stub loader: no fixture for ${url}`);
     }
     return {
       contentType: 'application/ld+json',
       contextUrl: null,
       documentUrl: url,
-      document: served,
+      document: bytes,
     };
   };
   const integrityMap = opts.integrity ? new Map(Object.entries(opts.integrity)) : undefined;

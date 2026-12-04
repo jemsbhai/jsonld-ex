@@ -77,6 +77,37 @@ processor applies pins to inline contexts during expansion. They
 cover the object-serialization path (correct digest accepted, wrong
 digest rejected) at the level the implementations support today.
 
+**URL-carried pins (fragment and query forms).** Cases t15 onward
+carry the pin in the document itself, in the two forms under
+discussion in the W3C JSON-LD Community Group: an integrity fragment
+(`#integrity=<SRI string>`, w3c/json-ld-bp issue #82) and an
+integrity query parameter (`?integrity=<SRI string>`, issue #96).
+These are the cases offered on those threads on 2026-12-02. Both
+processors pass the full URL, carrier intact, to the document loader
+(verified 2026-12-01 against jsonld.js 9.0.0 and PyLD), so each
+runner's loader acts as the supporting loader the issues describe:
+it extracts the declared pin from the carrier, fetches the bytes
+for the URL with the carrier removed, and verifies byte-exactly
+before expansion, in the same section 6 order as the configuration
+cases. The carrier value is taken literally from the URL, not
+form-decoded. The JavaScript package's `createSecureDocumentLoader`
+needs no runner-side extraction: it keys its integrity map by the
+exact URL it receives, so a map entry keyed by the full carrier URL
+verifies natively; the Python runner extracts the carrier value
+explicitly because its composed loader receives pins as a map.
+
+The fragment set mirrors the reference-object cases: valid pin,
+tampered bytes, whitespace-only change, unsupported algorithm, and
+array pinning. The array case (t19) puts two fragment variants of
+one base URL in a single `@context` array and serves different
+bytes for each through a `servedContexts` map in the case's
+`options`, keyed by the full request URL; both pins verify against
+their own bytes and both contexts apply, so the two pins are not
+conflated. The query set mirrors the same behaviours: valid pin,
+tampered bytes, whitespace-only change, a well-formed but wrong
+digest (the value retained from the original reference, per the
+redirect consideration in #96/#95), and an unsupported algorithm.
+
 **Error attribution.** Both underlying engines wrap loader errors in
 a generic dereferencing failure. Negative cases therefore name an
 `expectError` substring that must appear in the processor's error

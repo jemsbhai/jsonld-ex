@@ -1,0 +1,19 @@
+[
+  {
+    "http://schema.org/label": [
+      {
+        "@value": "pioneer"
+      }
+    ],
+    "http://schema.org/name": [
+      {
+        "@value": "Ada"
+      }
+    ],
+    "http://schema.org/url": [
+      {
+        "@value": "https://example.org/ada"
+      }
+    ]
+  }
+]
