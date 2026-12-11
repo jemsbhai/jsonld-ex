@@ -130,7 +130,7 @@ recovered = from_rdf_star_ntriples(ntriples)
 
 ## SSN/SOSA (Semantic Sensor Network)
 
-IoT sensor observations map to the W3C SSN/SOSA ontology, bridging jsonld-ex annotations with the established sensor web vocabulary.
+IoT sensor observations map to the W3C SSN/SOSA ontology (2023 edition), bridging jsonld-ex annotations with the established sensor web vocabulary.
 
 ```python
 from jsonld_ex import to_ssn, from_ssn

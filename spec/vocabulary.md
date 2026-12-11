@@ -346,7 +346,7 @@ Identifies the machine translation model or service used.
 
 ## 6. IoT and Sensor Properties
 
-These properties support sensor data provenance and measurement metadata, designed for interoperability with the W3C [SSN/SOSA](https://www.w3.org/TR/vocab-ssn/) ontology.
+These properties support sensor data provenance and measurement metadata, designed for interoperability with the W3C [SSN/SOSA](https://www.w3.org/TR/vocab-ssn-2023/) ontology (2023 edition).
 
 ### 6.1 jex:measurementUncertainty
 
@@ -364,7 +364,7 @@ The measurement uncertainty (error margin) of a sensor reading. This is distinct
 
 - The value MUST be a non-negative finite number.
 - The units of uncertainty match the units of the measured value.
-- Maps to `sosa:resultQuality` in SSN/SOSA.
+- Maps to `sosa:resultQuality` in SSN/SOSA: the forward mapping links the observation to a quality node carrying the value, and mirrors the value in the sensor capability collection as a member observation with `sosa:observedProperty` = `sosa-cap:Accuracy`. See the Interoperability specification, §7.3 and §7.4.7.
 
 **Example:**
 
@@ -1234,5 +1234,5 @@ Cross-property constraint: the value MUST differ from the value of the named sib
 - W3C. (2020). JSON-LD 1.1. W3C Recommendation. https://www.w3.org/TR/json-ld11/
 - W3C. (2017). PROV-O: The PROV Ontology. W3C Recommendation. https://www.w3.org/TR/prov-o/
 - W3C. (2017). SHACL: Shapes Constraint Language. W3C Recommendation. https://www.w3.org/TR/shacl/
-- W3C. (2017). SSN/SOSA: Semantic Sensor Network Ontology. W3C Recommendation. https://www.w3.org/TR/vocab-ssn/
+- W3C. SSN/SOSA: Semantic Sensor Network Ontology, 2023 edition. https://www.w3.org/TR/vocab-ssn-2023/
 - IETF. (1997). RFC 2119: Key words for use in RFCs to Indicate Requirement Levels. https://www.rfc-editor.org/rfc/rfc2119

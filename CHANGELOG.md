@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+**SSN/SOSA interoperability migrated to the SOSA/SSN 2023 edition** (`owl_interop` module)
+
+- `to_ssn` now emits only 2023-edition forms:
+  - Property nodes are typed `sosa:Property` (was `sosa:ObservableProperty`, deprecated in the 2023 edition)
+  - Structured result nodes are typed `qudt:QuantityValue` (was `sosa:Result`, deprecated in the 2023 edition)
+  - Sensor capabilities use the 2023 System Capabilities pattern: an `sosa:ObservationCollection` linked via `sosa:hasSystemCapability`, with one member observation per capability parameter (was `ssn-system:SystemCapability` and `ssn-system:Accuracy`, removed in the 2023 edition)
+  - `@measurementUncertainty` is additionally carried on the observation via `sosa:resultQuality` (a term added in the 2023 edition), as the vocabulary specification already stated
+- Output `@context` changes: the `ssn-system:` binding is removed and a `sosa-cap:` binding (`http://www.w3.org/ns/sosa/system-capability-properties#`) is added. Downstream consumers matching on the output context must update.
+- `from_ssn` now recovers `@calibratedAt`, `@calibrationMethod`, and `@calibrationAuthority` from capability descriptions. Previously calibration metadata was lost on a forward-then-reverse round-trip.
+- Backward compatibility: `from_ssn` still accepts 2017-edition graphs on input (property nodes typed `sosa:ObservableProperty`, result nodes typed `sosa:Result`, and the `ssn-system:` capability chain).
+
 ### Added
 
 **CoAP Transport Module** — `coap` module

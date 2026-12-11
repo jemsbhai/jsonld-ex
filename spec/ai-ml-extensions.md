@@ -397,6 +397,6 @@ See [Temporal Extensions](temporal.md) for validity semantics and point-in-time 
 
 - **[OWL 2]** W3C OWL Working Group. *OWL 2 Web Ontology Language Document Overview.* W3C Recommendation, 11 December 2012. https://www.w3.org/TR/owl2-overview/
 
-- **[SSN/SOSA]** A. Haller et al. *Semantic Sensor Network Ontology.* W3C Recommendation, 19 October 2017. https://www.w3.org/TR/vocab-ssn/
+- **[SSN/SOSA]** *Semantic Sensor Network Ontology.* W3C, 2023 edition. https://www.w3.org/TR/vocab-ssn-2023/
 
 - **[Croissant]** MLCommons. *Croissant: A Metadata Format for ML-Ready Datasets.* Version 1.0. https://mlcommons.org/croissant/

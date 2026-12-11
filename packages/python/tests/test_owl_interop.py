@@ -16,6 +16,7 @@ from jsonld_ex.owl_interop import (
     SOSA,
     SSN,
     SSN_SYSTEM,
+    SOSA_CAP,
     QUDT,
     JSONLD_EX,
     ConversionReport,
@@ -3303,7 +3304,10 @@ class TestSSNSOSAInteropToSSN:
         assert len(observations) >= 1
 
     def test_context_has_required_namespaces(self):
-        """Output context includes sosa, ssn, qudt, xsd, jsonld-ex prefixes."""
+        """Output context includes sosa, ssn, sosa-cap, qudt, xsd, jsonld-ex.
+
+        The 2017 ssn-system binding is no longer emitted (2023 edition).
+        """
         doc = {
             "@context": "http://schema.org/",
             "@type": "Thing",
@@ -3315,6 +3319,8 @@ class TestSSNSOSAInteropToSSN:
 
         assert ctx["sosa"] == SOSA
         assert ctx["ssn"] == SSN
+        assert ctx["sosa-cap"] == SOSA_CAP
+        assert "ssn-system" not in ctx
         assert ctx["qudt"] == QUDT
         assert ctx["xsd"] == XSD
         assert ctx["jsonld-ex"] == JSONLD_EX_NAMESPACE
@@ -3335,7 +3341,11 @@ class TestSSNSOSAInteropToSSN:
         assert obs[f"{SOSA}hasSimpleResult"] == "Alice"
 
     def test_result_with_unit_uses_qudt(self):
-        """@value + @unit → sosa:hasResult → sosa:Result with qudt:unit."""
+        """@value + @unit → sosa:hasResult → qudt:QuantityValue with qudt:unit.
+
+        2023 edition: sosa:Result is deprecated, so the structured
+        result node is typed with the QUDT class instead.
+        """
         doc = {
             "@context": "http://schema.org/",
             "@type": "Thing",
@@ -3357,7 +3367,9 @@ class TestSSNSOSAInteropToSSN:
 
         result_node = _find_node_by_id(graph, result_id)
         assert result_node is not None
-        assert f"{SOSA}Result" in (result_node.get("@type", []) if isinstance(result_node.get("@type"), list) else [result_node.get("@type", "")])
+        result_types = result_node.get("@type", []) if isinstance(result_node.get("@type"), list) else [result_node.get("@type", "")]
+        assert f"{QUDT}QuantityValue" in result_types
+        assert f"{SOSA}Result" not in result_types
         assert result_node[f"{QUDT}numericValue"] == 22.5
         assert result_node[f"{QUDT}unit"] == "http://qudt.org/vocab/unit/DEG_C"
 
@@ -3462,8 +3474,12 @@ class TestSSNSOSAInteropToSSN:
         foi_types = foi["@type"] if isinstance(foi["@type"], list) else [foi["@type"]]
         assert f"{SOSA}FeatureOfInterest" in foi_types
 
-    def test_observable_property_from_key(self):
-        """Property key → sosa:observedProperty → sosa:ObservableProperty."""
+    def test_property_from_key(self):
+        """Property key → sosa:observedProperty → sosa:Property.
+
+        2023 edition: sosa:ObservableProperty is deprecated in favour
+        of sosa:Property.
+        """
         doc = {
             "@context": "http://schema.org/",
             "@type": "Thing",
@@ -3478,11 +3494,18 @@ class TestSSNSOSAInteropToSSN:
         prop_ref = obs[f"{SOSA}observedProperty"]
         prop_id = prop_ref["@id"] if isinstance(prop_ref, dict) else prop_ref
 
-        props = _find_nodes_by_type(graph, f"{SOSA}ObservableProperty")
+        props = _find_nodes_by_type(graph, f"{SOSA}Property")
         assert any(p["@id"] == prop_id for p in props)
+        assert _find_nodes_by_type(graph, f"{SOSA}ObservableProperty") == []
 
-    def test_measurement_uncertainty_maps_to_accuracy(self):
-        """@measurementUncertainty → ssn-system:Accuracy on the Sensor."""
+    def test_measurement_uncertainty_maps_to_result_quality_and_capability(self):
+        """@measurementUncertainty → sosa:resultQuality + capability member.
+
+        2023 edition: the observation carries sosa:resultQuality, and
+        the Sensor capability collection has a member observation whose
+        observedProperty is sosa-cap:Accuracy. No 2017 ssn-system types
+        are emitted.
+        """
         doc = {
             "@context": "http://schema.org/",
             "@type": "Thing",
@@ -3496,29 +3519,71 @@ class TestSSNSOSAInteropToSSN:
         ssn_doc, _ = to_ssn(doc)
         graph = ssn_doc["@graph"]
 
-        # Sensor should have a SystemCapability
+        # The main observation (not a capability member) carries
+        # sosa:resultQuality pointing at the uncertainty value
+        observations = _find_nodes_by_type(graph, f"{SOSA}Observation")
+        main_obs = [
+            o for o in observations
+            if (o.get(f"{SOSA}observedProperty") or {}).get("@id")
+            == "http://example.org/temp"
+        ]
+        assert len(main_obs) == 1
+        obs = main_obs[0]
+        assert f"{SOSA}resultQuality" in obs
+        rq_ref = obs[f"{SOSA}resultQuality"]
+        rq_id = rq_ref["@id"] if isinstance(rq_ref, dict) else rq_ref
+        rq = _find_node_by_id(graph, rq_id)
+        assert rq is not None
+        assert rq[f"{JSONLD_EX_NAMESPACE}value"] == 0.1
+
+        # Sensor links to an ObservationCollection via
+        # sosa:hasSystemCapability
         sensors = _find_nodes_by_type(graph, f"{SOSA}Sensor")
         assert len(sensors) >= 1
         sensor = sensors[0]
-        assert f"{SSN_SYSTEM}hasSystemCapability" in sensor
+        assert f"{SOSA}hasSystemCapability" in sensor
 
-        cap_ref = sensor[f"{SSN_SYSTEM}hasSystemCapability"]
+        cap_ref = sensor[f"{SOSA}hasSystemCapability"]
         cap_id = cap_ref["@id"] if isinstance(cap_ref, dict) else cap_ref
         cap = _find_node_by_id(graph, cap_id)
         assert cap is not None
+        cap_types = cap["@type"] if isinstance(cap["@type"], list) else [cap["@type"]]
+        assert f"{SOSA}ObservationCollection" in cap_types
 
-        # Capability should have Accuracy system property
-        assert f"{SSN_SYSTEM}hasSystemProperty" in cap
-        acc_ref = cap[f"{SSN_SYSTEM}hasSystemProperty"]
-        acc_id = acc_ref["@id"] if isinstance(acc_ref, dict) else acc_ref
-        acc = _find_node_by_id(graph, acc_id)
-        assert acc is not None
+        # One member observation describes Accuracy for this sensor
+        members = cap[f"{SOSA}hasMember"]
+        if isinstance(members, dict):
+            members = [members]
+        member_nodes = [
+            _find_node_by_id(graph, m["@id"] if isinstance(m, dict) else m)
+            for m in members
+        ]
+        acc_members = [
+            m for m in member_nodes
+            if m is not None
+            and (m.get(f"{SOSA}observedProperty") or {}).get("@id")
+            == f"{SOSA_CAP}Accuracy"
+        ]
+        assert len(acc_members) == 1
+        assert acc_members[0][f"{SOSA}hasSimpleResult"] == 0.1
+        assert acc_members[0][f"{SOSA}hasFeatureOfInterest"] == {
+            "@id": "https://sensor.example.org/t1"
+        }
 
-        acc_types = acc["@type"] if isinstance(acc["@type"], list) else [acc["@type"]]
-        assert f"{SSN_SYSTEM}Accuracy" in acc_types
+        # No 2017 ssn-system types anywhere in the output graph
+        for node in graph:
+            nt = node.get("@type", [])
+            if isinstance(nt, str):
+                nt = [nt]
+            assert not any(t.startswith(SSN_SYSTEM) for t in nt)
 
     def test_calibration_on_sensor_capability(self):
-        """@calibratedAt/Method/Authority → properties on Sensor's SystemCapability."""
+        """@calibratedAt/Method/Authority → capability member observations.
+
+        2023 System Capabilities pattern: each calibration field is a
+        member observation of the Sensor capability collection, with
+        the jsonld-ex property IRI as its observedProperty.
+        """
         doc = {
             "@context": "http://schema.org/",
             "@type": "Thing",
@@ -3536,14 +3601,26 @@ class TestSSNSOSAInteropToSSN:
 
         sensors = _find_nodes_by_type(graph, f"{SOSA}Sensor")
         sensor = sensors[0]
-        cap_ref = sensor[f"{SSN_SYSTEM}hasSystemCapability"]
+        cap_ref = sensor[f"{SOSA}hasSystemCapability"]
         cap_id = cap_ref["@id"] if isinstance(cap_ref, dict) else cap_ref
         cap = _find_node_by_id(graph, cap_id)
+        assert cap is not None
 
-        # Calibration info should be on the capability
-        assert f"{JSONLD_EX_NAMESPACE}calibratedAt" in cap
-        assert f"{JSONLD_EX_NAMESPACE}calibrationMethod" in cap
-        assert f"{JSONLD_EX_NAMESPACE}calibrationAuthority" in cap
+        members = cap[f"{SOSA}hasMember"]
+        if isinstance(members, dict):
+            members = [members]
+        member_by_property = {}
+        for m in members:
+            mid = m["@id"] if isinstance(m, dict) else m
+            node = _find_node_by_id(graph, mid)
+            assert node is not None
+            prop_ref = node[f"{SOSA}observedProperty"]
+            prop_id = prop_ref["@id"] if isinstance(prop_ref, dict) else prop_ref
+            member_by_property[prop_id] = node[f"{SOSA}hasSimpleResult"]
+
+        assert member_by_property[f"{JSONLD_EX_NAMESPACE}calibratedAt"] == "2025-01-01T00:00:00Z"
+        assert member_by_property[f"{JSONLD_EX_NAMESPACE}calibrationMethod"] == "NIST traceable"
+        assert member_by_property[f"{JSONLD_EX_NAMESPACE}calibrationAuthority"] == "https://nist.gov"
 
     def test_aggregation_maps_to_procedure(self):
         """@aggregationMethod/Window/Count → sosa:Procedure with params."""
@@ -3601,9 +3678,10 @@ class TestSSNSOSAInteropToSSN:
 
         # Find the main node (the one that isn't a SOSA type)
         main = None
-        sosa_types = {f"{SOSA}Observation", f"{SOSA}Sensor", f"{SOSA}Result",
+        sosa_types = {f"{SOSA}Observation", f"{SOSA}Sensor",
+                      f"{QUDT}QuantityValue",
                       f"{SOSA}Procedure", f"{SOSA}FeatureOfInterest",
-                      f"{SOSA}ObservableProperty"}
+                      f"{SOSA}Property", f"{SOSA}ObservationCollection"}
         for node in graph:
             if not isinstance(node, dict):
                 continue
@@ -3652,11 +3730,18 @@ class TestSSNSOSAInteropToSSN:
         assert len(_find_nodes_by_type(graph, f"{SOSA}Sensor")) >= 1
         assert len(_find_nodes_by_type(graph, f"{SOSA}Procedure")) >= 1
         assert len(_find_nodes_by_type(graph, f"{SOSA}FeatureOfInterest")) >= 1
-        assert len(_find_nodes_by_type(graph, f"{SOSA}ObservableProperty")) >= 1
+        assert len(_find_nodes_by_type(graph, f"{SOSA}Property")) >= 1
+        assert len(_find_nodes_by_type(graph, f"{SOSA}ObservationCollection")) >= 1
 
-        # Result should have unit
-        obs = _find_nodes_by_type(graph, f"{SOSA}Observation")[0]
-        assert f"{SOSA}hasResult" in obs
+        # Result should have unit (on the main observation, not on a
+        # capability member observation)
+        main_obs = [
+            o for o in _find_nodes_by_type(graph, f"{SOSA}Observation")
+            if (o.get(f"{SOSA}observedProperty") or {}).get("@id")
+            == "http://example.org/temperature"
+        ]
+        assert len(main_obs) == 1
+        assert f"{SOSA}hasResult" in main_obs[0]
 
     def test_report_triple_counts(self):
         """ConversionReport tracks input and output triple counts."""
@@ -3703,7 +3788,7 @@ class TestSSNSOSAInteropFromSSN:
         }
         prop = {
             "@id": "http://example.org/temperature",
-            "@type": f"{SOSA}ObservableProperty",
+            "@type": f"{SOSA}Property",
         }
 
         return {
@@ -3779,7 +3864,12 @@ class TestSSNSOSAInteropFromSSN:
         assert val.get("@confidence") == 0.92
 
     def test_from_ssn_extracts_unit_from_result(self):
-        """sosa:hasResult with qudt:unit → @unit."""
+        """sosa:hasResult with qudt:unit → @unit.
+
+        The fixture result node is typed sosa:Result (2017 form). The
+        reverse mapping reads qudt:numericValue and qudt:unit without
+        checking the node type, so 2017 graphs still parse.
+        """
         result_node = {
             "@id": "_:result-1",
             "@type": f"{SOSA}Result",
@@ -3798,7 +3888,11 @@ class TestSSNSOSAInteropFromSSN:
         assert val.get("@unit") == "http://qudt.org/vocab/unit/DEG_C"
 
     def test_from_ssn_extracts_measurement_uncertainty(self):
-        """ssn-system:Accuracy → @measurementUncertainty."""
+        """ssn-system:Accuracy → @measurementUncertainty (2017 legacy input).
+
+        Kept as the compatibility proof that 2017-edition capability
+        chains still parse after the 2023 migration.
+        """
         sosa_doc = self._make_sosa_observation()
         # Add capability chain on the sensor
         acc_node = {
@@ -3817,6 +3911,71 @@ class TestSSNSOSAInteropFromSSN:
         result_doc, _ = from_ssn(sosa_doc)
         val = result_doc["http://example.org/temperature"]
         assert val.get("@measurementUncertainty") == 0.1
+
+    def test_from_ssn_extracts_uncertainty_from_result_quality(self):
+        """sosa:resultQuality (2023) → @measurementUncertainty."""
+        sosa_doc = self._make_sosa_observation()
+        quality = {
+            "@id": "_:quality-1",
+            f"{JSONLD_EX_NAMESPACE}value": 0.25,
+        }
+        sosa_doc["@graph"][0][f"{SOSA}resultQuality"] = {"@id": "_:quality-1"}
+        sosa_doc["@graph"].append(quality)
+
+        result_doc, _ = from_ssn(sosa_doc)
+        val = result_doc["http://example.org/temperature"]
+        assert val.get("@measurementUncertainty") == 0.25
+
+    def test_from_ssn_extracts_capability_collection(self):
+        """2023 capability collection members → uncertainty + calibration.
+
+        Member observations of the collection must not be converted
+        into standalone annotations.
+        """
+        sosa_doc = self._make_sosa_observation()
+        collection = {
+            "@id": "_:cap-1",
+            "@type": f"{SOSA}ObservationCollection",
+            f"{SOSA}hasFeatureOfInterest": {"@id": "https://sensor.example.org/t1"},
+            f"{SOSA}hasMember": [{"@id": "_:capobs-1"}, {"@id": "_:capobs-2"}],
+        }
+        acc_member = {
+            "@id": "_:capobs-1",
+            "@type": f"{SOSA}Observation",
+            f"{SOSA}hasFeatureOfInterest": {"@id": "https://sensor.example.org/t1"},
+            f"{SOSA}observedProperty": {"@id": f"{SOSA_CAP}Accuracy"},
+            f"{SOSA}hasSimpleResult": 0.1,
+        }
+        cal_member = {
+            "@id": "_:capobs-2",
+            "@type": f"{SOSA}Observation",
+            f"{SOSA}hasFeatureOfInterest": {"@id": "https://sensor.example.org/t1"},
+            f"{SOSA}observedProperty": {"@id": f"{JSONLD_EX_NAMESPACE}calibratedAt"},
+            f"{SOSA}hasSimpleResult": "2025-01-01T00:00:00Z",
+        }
+        sosa_doc["@graph"][1][f"{SOSA}hasSystemCapability"] = {"@id": "_:cap-1"}
+        sosa_doc["@graph"].extend([collection, acc_member, cal_member])
+
+        result_doc, report = from_ssn(sosa_doc)
+        assert report.success is True
+        assert report.nodes_converted == 1
+
+        val = result_doc["http://example.org/temperature"]
+        assert val.get("@measurementUncertainty") == 0.1
+        assert val.get("@calibratedAt") == "2025-01-01T00:00:00Z"
+        assert f"{SOSA_CAP}Accuracy" not in result_doc
+
+    def test_from_ssn_legacy_observable_property_still_parses(self):
+        """2017 graph with a sosa:ObservableProperty node parses unchanged."""
+        sosa_doc = self._make_sosa_observation()
+        for node in sosa_doc["@graph"]:
+            if node.get("@id") == "http://example.org/temperature":
+                node["@type"] = f"{SOSA}ObservableProperty"
+
+        result_doc, report = from_ssn(sosa_doc)
+        assert report.success is True
+        val = result_doc["http://example.org/temperature"]
+        assert val["@value"] == "22.5"
 
     def test_from_ssn_feature_of_interest_becomes_parent(self):
         """sosa:hasFeatureOfInterest → parent node @id and @type."""
@@ -3888,6 +4047,42 @@ class TestSSNSOSARoundTrip:
         val = restored["http://example.org/temperature"]
         assert val["@value"] == 22.5
         assert val["@unit"] == "http://qudt.org/vocab/unit/DEG_C"
+
+    def test_round_trip_preserves_capability_metadata(self):
+        """Uncertainty and calibration survive the 2023 round-trip.
+
+        Before the 2023 migration the reverse mapping did not extract
+        calibration fields at all; the capability collection pattern
+        closes that asymmetry.
+        """
+        original = {
+            "@context": "http://schema.org/",
+            "@type": "http://example.org/Room",
+            "@id": "http://example.org/room-134",
+            "http://example.org/temperature": annotate(
+                22.5,
+                source="https://sensor.example.org/t1",
+                unit="http://qudt.org/vocab/unit/DEG_C",
+                measurement_uncertainty=0.1,
+                calibrated_at="2025-01-01T00:00:00Z",
+                calibration_method="NIST traceable",
+                calibration_authority="https://nist.gov",
+            ),
+        }
+        ssn_doc, _ = to_ssn(original)
+        restored, report = from_ssn(ssn_doc)
+
+        assert report.success is True
+        # Capability member observations are not standalone properties
+        assert report.nodes_converted == 1
+
+        val = restored["http://example.org/temperature"]
+        assert val["@value"] == 22.5
+        assert val["@unit"] == "http://qudt.org/vocab/unit/DEG_C"
+        assert val["@measurementUncertainty"] == 0.1
+        assert val["@calibratedAt"] == "2025-01-01T00:00:00Z"
+        assert val["@calibrationMethod"] == "NIST traceable"
+        assert val["@calibrationAuthority"] == "https://nist.gov"
 
     def test_round_trip_preserves_feature_of_interest(self):
         """Parent @id survives as FeatureOfInterest through round-trip."""

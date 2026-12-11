@@ -36,6 +36,15 @@ RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 JSONLD_EX = JSONLD_EX_NAMESPACE  # http://www.w3.org/ns/jsonld-ex/
 SOSA = "http://www.w3.org/ns/sosa/"
 SSN = "http://www.w3.org/ns/ssn/"
+# SOSA/SSN 2023 edition: the System Capabilities module IRI is
+# http://www.w3.org/ns/sosa/systems/ but its terms (ObservationCollection,
+# hasSystemCapability, hasMember) live in the SOSA namespace above.
+SOSA_SYSTEMS = "http://www.w3.org/ns/sosa/systems/"
+# 2023 sample capability-property vocabulary (non-normative, illustrative).
+# Used for the observedProperty of capability member observations.
+SOSA_CAP = "http://www.w3.org/ns/sosa/system-capability-properties#"
+# 2017 edition ssn-system module. Retained only so from_ssn() can still
+# parse graphs produced against the 2017 edition. Never emitted.
 SSN_SYSTEM = "http://www.w3.org/ns/ssn/systems/"
 QUDT = "http://qudt.org/schema/qudt/"
 
@@ -2188,18 +2197,23 @@ def to_rdf_star_turtle(
 def to_ssn(doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]:
     """Convert jsonld-ex annotated document to SSN/SOSA observation graph.
 
-    Maps jsonld-ex IoT annotations to W3C SOSA core classes:
+    Maps jsonld-ex IoT annotations to W3C SOSA core classes, following
+    the SOSA/SSN 2023 edition:
         @value                → sosa:hasSimpleResult (or sosa:hasResult + qudt if @unit)
         @source               → sosa:madeBySensor → sosa:Sensor
         @extractedAt          → sosa:resultTime
         @method               → sosa:usedProcedure → sosa:Procedure
         @confidence           → jsonld-ex:confidence (no SOSA equivalent)
-        @unit                 → qudt:unit on sosa:Result
-        @measurementUncertainty → ssn-system:Accuracy on Sensor capability
-        @calibratedAt/Method/Authority → properties on ssn-system:SystemCapability
+        @unit                 → qudt:unit on qudt:QuantityValue result node
+        @measurementUncertainty → sosa:resultQuality on the Observation, and a
+                                capability member observation with observedProperty
+                                sosa-cap:Accuracy on the Sensor capability collection
+        @calibratedAt/Method/Authority → capability member observations on the
+                                Sensor capability collection (sosa:ObservationCollection
+                                linked via sosa:hasSystemCapability)
         @aggregationMethod/Window/Count → sosa:Procedure parameters
         parent @id/@type      → sosa:hasFeatureOfInterest → sosa:FeatureOfInterest
-        property key          → sosa:observedProperty → sosa:ObservableProperty
+        property key          → sosa:observedProperty → sosa:Property
 
     Args:
         doc: A JSON-LD document with jsonld-ex annotations.
@@ -2216,7 +2230,7 @@ def to_ssn(doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]:
     ssn_context: dict[str, Any] = {
         "sosa": SOSA,
         "ssn": SSN,
-        "ssn-system": SSN_SYSTEM,
+        "sosa-cap": SOSA_CAP,
         "qudt": QUDT,
         "xsd": XSD,
         "rdfs": RDFS,
@@ -2267,6 +2281,10 @@ def to_ssn(doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]:
     # Track sensors we've already created (dedup by @source IRI)
     sensors_created: dict[str, dict[str, Any]] = {}
 
+    # Track capability collections (2023 System Capabilities pattern):
+    # one sosa:ObservationCollection per sensor IRI, created on first use
+    cap_collections: dict[str, dict[str, Any]] = {}
+
     for key, value in doc.items():
         if key.startswith("@"):
             continue
@@ -2312,25 +2330,27 @@ def to_ssn(doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]:
         obs[f"{SOSA}hasFeatureOfInterest"] = {"@id": foi_id}
         output_triples += 1
 
-        # ObservableProperty from key
+        # Property from key (2023: ObservableProperty is deprecated)
         prop_id = key
         obs[f"{SOSA}observedProperty"] = {"@id": prop_id}
         output_triples += 1
 
         obs_prop_node: dict[str, Any] = {
             "@id": prop_id,
-            "@type": f"{SOSA}ObservableProperty",
+            "@type": f"{SOSA}Property",
         }
         graph_nodes.append(obs_prop_node)
         output_triples += 1  # type
 
         # ── Result ───────────────────────────────────────────
         if prov.unit is not None:
-            # Structured result with QUDT unit
+            # Structured result with QUDT unit. 2023: sosa:Result is
+            # deprecated, so the node is typed qudt:QuantityValue, the
+            # QUDT class defined by numericValue + unit.
             result_id = f"_:result-{uuid.uuid4().hex[:8]}"
             result_node: dict[str, Any] = {
                 "@id": result_id,
-                "@type": f"{SOSA}Result",
+                "@type": f"{QUDT}QuantityValue",
                 f"{QUDT}numericValue": value["@value"],
                 f"{QUDT}unit": prov.unit,
             }
@@ -2340,6 +2360,17 @@ def to_ssn(doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]:
         else:
             obs[f"{SOSA}hasSimpleResult"] = value["@value"]
             output_triples += 1
+
+        # ── Result quality (sosa:resultQuality, new in 2023) ──
+        if prov.measurement_uncertainty is not None:
+            quality_id = f"_:quality-{uuid.uuid4().hex[:8]}"
+            quality_node: dict[str, Any] = {
+                "@id": quality_id,
+                f"{JSONLD_EX}value": prov.measurement_uncertainty,
+            }
+            obs[f"{SOSA}resultQuality"] = {"@id": quality_id}
+            graph_nodes.append(quality_node)
+            output_triples += 2  # resultQuality link + value
 
         # ── resultTime ───────────────────────────────────────
         if prov.extracted_at is not None:
@@ -2392,7 +2423,11 @@ def to_ssn(doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]:
             graph_nodes.append(proc_node)
             output_triples += 1  # usedProcedure link
 
-        # ── SystemCapability on Sensor ────────────────────────
+        # ── System capability on Sensor (2023 pattern) ───────
+        # The 2023 System Capabilities module replaces the 2017
+        # ssn-system:SystemCapability node with an ObservationCollection
+        # about the system, linked via sosa:hasSystemCapability, with one
+        # member Observation per capability parameter.
         has_sys_cap = any([
             prov.measurement_uncertainty is not None,
             prov.calibrated_at is not None,
@@ -2400,39 +2435,55 @@ def to_ssn(doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]:
             prov.calibration_authority is not None,
         ])
         if has_sys_cap and sensor_node is not None:
-            cap_id = f"_:cap-{uuid.uuid4().hex[:8]}"
-            cap_node: dict[str, Any] = {
-                "@id": cap_id,
-                "@type": f"{SSN_SYSTEM}SystemCapability",
-            }
-            output_triples += 1  # type
-
-            # Accuracy
-            if prov.measurement_uncertainty is not None:
-                acc_id = f"_:acc-{uuid.uuid4().hex[:8]}"
-                acc_node: dict[str, Any] = {
-                    "@id": acc_id,
-                    "@type": f"{SSN_SYSTEM}Accuracy",
-                    f"{JSONLD_EX}value": prov.measurement_uncertainty,
+            sensor_id = sensor_node["@id"]
+            collection = cap_collections.get(sensor_id)
+            if collection is None:
+                collection = {
+                    "@id": f"_:cap-{uuid.uuid4().hex[:8]}",
+                    "@type": f"{SOSA}ObservationCollection",
+                    f"{SOSA}hasFeatureOfInterest": {"@id": sensor_id},
+                    f"{SOSA}hasMember": [],
                 }
-                cap_node[f"{SSN_SYSTEM}hasSystemProperty"] = {"@id": acc_id}
-                graph_nodes.append(acc_node)
-                output_triples += 3  # type + value + hasSystemProperty link
+                cap_collections[sensor_id] = collection
+                sensor_node[f"{SOSA}hasSystemCapability"] = {
+                    "@id": collection["@id"]
+                }
+                graph_nodes.append(collection)
+                output_triples += 3  # type + hasFeatureOfInterest + link
 
-            # Calibration properties
+            cap_params: list[tuple[str, Any]] = []
+            if prov.measurement_uncertainty is not None:
+                cap_params.append(
+                    (f"{SOSA_CAP}Accuracy", prov.measurement_uncertainty)
+                )
             if prov.calibrated_at is not None:
-                cap_node[f"{JSONLD_EX}calibratedAt"] = prov.calibrated_at
-                output_triples += 1
+                cap_params.append(
+                    (f"{JSONLD_EX}calibratedAt", prov.calibrated_at)
+                )
             if prov.calibration_method is not None:
-                cap_node[f"{JSONLD_EX}calibrationMethod"] = prov.calibration_method
-                output_triples += 1
+                cap_params.append(
+                    (f"{JSONLD_EX}calibrationMethod", prov.calibration_method)
+                )
             if prov.calibration_authority is not None:
-                cap_node[f"{JSONLD_EX}calibrationAuthority"] = prov.calibration_authority
-                output_triples += 1
+                cap_params.append(
+                    (f"{JSONLD_EX}calibrationAuthority",
+                     prov.calibration_authority)
+                )
 
-            sensor_node[f"{SSN_SYSTEM}hasSystemCapability"] = {"@id": cap_id}
-            graph_nodes.append(cap_node)
-            output_triples += 1  # hasSystemCapability link
+            for param_iri, param_value in cap_params:
+                member_id = f"_:capobs-{uuid.uuid4().hex[:8]}"
+                member: dict[str, Any] = {
+                    "@id": member_id,
+                    "@type": f"{SOSA}Observation",
+                    f"{SOSA}hasFeatureOfInterest": {"@id": sensor_id},
+                    f"{SOSA}observedProperty": {"@id": param_iri},
+                    f"{SOSA}hasSimpleResult": param_value,
+                }
+                collection[f"{SOSA}hasMember"].append({"@id": member_id})
+                graph_nodes.append(member)
+                # type + hasFeatureOfInterest + observedProperty
+                # + hasSimpleResult + hasMember link
+                output_triples += 5
 
         graph_nodes.append(obs)
         report.nodes_converted += 1
@@ -2460,7 +2511,15 @@ def from_ssn(ssn_doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]
 
     Parses SOSA Observation nodes and extracts annotation fields that
     map to jsonld-ex keys.  Information not representable in jsonld-ex
-    (e.g. sosa:Platform, ssn:Deployment) is logged as warnings.
+    (e.g. sosa:Platform, sosa:Deployment) is logged as warnings.
+
+    Both editions are accepted on input: graphs in the SOSA/SSN 2023
+    form produced by to_ssn(), and 2017-edition graphs (property nodes
+    typed sosa:ObservableProperty, result nodes typed sosa:Result, and
+    the ssn-system:SystemCapability / ssn-system:Accuracy chain).
+    Member observations of a capability ObservationCollection are not
+    converted as standalone annotations; they are read through the
+    sensor capability chain instead.
 
     Args:
         ssn_doc: A JSON-LD document using SSN/SOSA vocabulary.
@@ -2480,11 +2539,31 @@ def from_ssn(ssn_doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]
         if isinstance(node, dict) and "@id" in node:
             nodes_by_id[node["@id"]] = node
 
+    # Member observations of a capability ObservationCollection (2023
+    # System Capabilities pattern) describe the sensor, not a measured
+    # property. Exclude them from standalone conversion; their values
+    # are recovered through the sensor capability chain.
+    member_ids: set[str] = set()
+    for node in graph:
+        if not isinstance(node, dict):
+            continue
+        members = node.get(f"{SOSA}hasMember") or node.get("sosa:hasMember")
+        if members is None:
+            continue
+        if isinstance(members, dict):
+            members = [members]
+        for m in members:
+            mid = m.get("@id") if isinstance(m, dict) else m
+            if mid:
+                member_ids.add(mid)
+
     # Find Observation nodes
     obs_type = f"{SOSA}Observation"
     observations: list[dict] = []
     for node in graph:
         if not isinstance(node, dict):
+            continue
+        if node.get("@id") in member_ids:
             continue
         nt = node.get("@type", [])
         if isinstance(nt, str):
@@ -2556,6 +2635,117 @@ def from_ssn(ssn_doc: dict[str, Any]) -> tuple[dict[str, Any], ConversionReport]
     return result_doc, report
 
 
+def _extract_capability_annotations(
+    sensor_node: dict[str, Any],
+    all_nodes: dict[str, dict[str, Any]],
+    annotated: dict[str, Any],
+) -> None:
+    """Recover capability annotations from a Sensor capability link.
+
+    Accepts both editions of the System Capabilities pattern:
+
+    - 2023: ``sosa:hasSystemCapability`` points to a
+      ``sosa:ObservationCollection`` whose member observations each
+      carry one capability parameter (``sosa:observedProperty`` selects
+      the parameter, ``sosa:hasSimpleResult`` carries its value).
+    - 2017 (legacy input): ``ssn-system:hasSystemCapability`` points to
+      a ``ssn-system:SystemCapability`` node with an
+      ``ssn-system:Accuracy`` system property and calibration fields as
+      ``jsonld-ex:`` properties on the capability node.
+
+    Values already present in ``annotated`` are never overwritten, so
+    the observation-scoped ``sosa:resultQuality`` value wins over the
+    sensor-level capability value for ``@measurementUncertainty``.
+    """
+    # 2023 form
+    cap_ref = (
+        sensor_node.get(f"{SOSA}hasSystemCapability")
+        or sensor_node.get("sosa:hasSystemCapability")
+    )
+    if cap_ref is not None:
+        cap_id = cap_ref.get("@id") if isinstance(cap_ref, dict) else cap_ref
+        collection = all_nodes.get(cap_id) if cap_id else None
+        if collection is not None:
+            members = collection.get(f"{SOSA}hasMember")
+            if members is None:
+                members = collection.get("sosa:hasMember")
+            if isinstance(members, dict):
+                members = [members]
+            param_to_key = {
+                f"{SOSA_CAP}Accuracy": "@measurementUncertainty",
+                f"{JSONLD_EX}calibratedAt": "@calibratedAt",
+                f"{JSONLD_EX}calibrationMethod": "@calibrationMethod",
+                f"{JSONLD_EX}calibrationAuthority": "@calibrationAuthority",
+            }
+            for m in members or []:
+                mid = m.get("@id") if isinstance(m, dict) else m
+                member = all_nodes.get(mid) if mid else None
+                if member is None:
+                    continue
+                prop_ref = member.get(f"{SOSA}observedProperty")
+                if prop_ref is None:
+                    prop_ref = member.get("sosa:observedProperty")
+                prop_id = (
+                    prop_ref.get("@id") if isinstance(prop_ref, dict)
+                    else prop_ref
+                )
+                key = param_to_key.get(prop_id)
+                if key is None or key in annotated:
+                    continue
+                val = member.get(f"{SOSA}hasSimpleResult")
+                if val is None:
+                    val = member.get("sosa:hasSimpleResult")
+                if val is not None:
+                    annotated[key] = val
+            return
+
+    # 2017 form (legacy input only; never emitted)
+    cap_ref = (
+        sensor_node.get(f"{SSN_SYSTEM}hasSystemCapability")
+        or sensor_node.get("ssn-system:hasSystemCapability")
+    )
+    if cap_ref is None:
+        return
+    cap_id = cap_ref.get("@id") if isinstance(cap_ref, dict) else cap_ref
+    cap_node = all_nodes.get(cap_id) if cap_id else None
+    if cap_node is None:
+        return
+
+    if "@measurementUncertainty" not in annotated:
+        sys_prop_ref = cap_node.get(f"{SSN_SYSTEM}hasSystemProperty")
+        if sys_prop_ref is None:
+            sys_prop_ref = cap_node.get("ssn-system:hasSystemProperty")
+        if sys_prop_ref is not None:
+            sp_id = (
+                sys_prop_ref.get("@id") if isinstance(sys_prop_ref, dict)
+                else sys_prop_ref
+            )
+            sp_node = all_nodes.get(sp_id) if sp_id else None
+            if sp_node is not None:
+                sp_types = sp_node.get("@type", [])
+                if isinstance(sp_types, str):
+                    sp_types = [sp_types]
+                if f"{SSN_SYSTEM}Accuracy" in sp_types:
+                    acc_val = sp_node.get(f"{JSONLD_EX}value")
+                    if acc_val is None:
+                        acc_val = sp_node.get("jsonld-ex:value")
+                    if acc_val is not None:
+                        annotated["@measurementUncertainty"] = acc_val
+
+    for local, key in (
+        ("calibratedAt", "@calibratedAt"),
+        ("calibrationMethod", "@calibrationMethod"),
+        ("calibrationAuthority", "@calibrationAuthority"),
+    ):
+        if key in annotated:
+            continue
+        v = cap_node.get(f"{JSONLD_EX}{local}")
+        if v is None:
+            v = cap_node.get(f"jsonld-ex:{local}")
+        if v is not None:
+            annotated[key] = v
+
+
 def _observation_to_annotation(
     obs: dict[str, Any],
     all_nodes: dict[str, dict[str, Any]],
@@ -2623,6 +2813,23 @@ def _observation_to_annotation(
     if conf is not None:
         annotated["@confidence"] = conf if not isinstance(conf, dict) else conf.get("@value", conf)
 
+    # Measurement uncertainty from sosa:resultQuality (2023 form).
+    # This is the observation-scoped carrier, so it takes precedence
+    # over the sensor capability chain below.
+    rq_ref = (
+        obs.get(f"{SOSA}resultQuality")
+        or obs.get("sosa:resultQuality")
+    )
+    if rq_ref is not None:
+        rq_id = rq_ref.get("@id") if isinstance(rq_ref, dict) else rq_ref
+        rq_node = all_nodes.get(rq_id) if rq_id else None
+        if rq_node is not None:
+            rq_val = rq_node.get(f"{JSONLD_EX}value")
+            if rq_val is None:
+                rq_val = rq_node.get("jsonld-ex:value")
+            if rq_val is not None:
+                annotated["@measurementUncertainty"] = rq_val
+
     # Source from madeBySensor
     sensor_ref = (
         obs.get(f"{SOSA}madeBySensor")
@@ -2632,36 +2839,11 @@ def _observation_to_annotation(
         sensor_id = sensor_ref.get("@id") if isinstance(sensor_ref, dict) else sensor_ref
         annotated["@source"] = sensor_id
 
-        # Check sensor for SystemCapability → Accuracy
+        # Recover capability annotations (uncertainty, calibration)
+        # from the sensor's capability description, either edition.
         sensor_node = all_nodes.get(sensor_id)
         if sensor_node is not None:
-            cap_ref = (
-                sensor_node.get(f"{SSN_SYSTEM}hasSystemCapability")
-                or sensor_node.get("ssn-system:hasSystemCapability")
-            )
-            if cap_ref is not None:
-                cap_id = cap_ref.get("@id") if isinstance(cap_ref, dict) else cap_ref
-                cap_node = all_nodes.get(cap_id)
-                if cap_node is not None:
-                    # Extract Accuracy
-                    sys_prop_ref = (
-                        cap_node.get(f"{SSN_SYSTEM}hasSystemProperty")
-                        or cap_node.get("ssn-system:hasSystemProperty")
-                    )
-                    if sys_prop_ref is not None:
-                        sp_id = sys_prop_ref.get("@id") if isinstance(sys_prop_ref, dict) else sys_prop_ref
-                        sp_node = all_nodes.get(sp_id)
-                        if sp_node is not None:
-                            sp_types = sp_node.get("@type", [])
-                            if isinstance(sp_types, str):
-                                sp_types = [sp_types]
-                            if f"{SSN_SYSTEM}Accuracy" in sp_types:
-                                acc_val = (
-                                    sp_node.get(f"{JSONLD_EX}value")
-                                    or sp_node.get("jsonld-ex:value")
-                                )
-                                if acc_val is not None:
-                                    annotated["@measurementUncertainty"] = acc_val
+            _extract_capability_annotations(sensor_node, all_nodes, annotated)
 
     # ExtractedAt from resultTime
     result_time = (

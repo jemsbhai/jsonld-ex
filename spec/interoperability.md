@@ -66,7 +66,7 @@ The following namespace prefixes are used throughout this document:
 | `rdf:` | `http://www.w3.org/1999/02/22-rdf-syntax-ns#` |
 | `sosa:` | `http://www.w3.org/ns/sosa/` |
 | `ssn:` | `http://www.w3.org/ns/ssn/` |
-| `ssn-system:` | `http://www.w3.org/ns/ssn/systems/` |
+| `sosa-cap:` | `http://www.w3.org/ns/sosa/system-capability-properties#` |
 | `qudt:` | `http://qudt.org/schema/qudt/` |
 
 ---
@@ -1104,11 +1104,13 @@ The RDF-star mapping has the following known limitations:
 
 ## 7. SSN/SOSA Mapping
 
-[SSN](https://www.w3.org/TR/vocab-ssn/) (Semantic Sensor Network Ontology) and its lightweight core [SOSA](https://www.w3.org/TR/vocab-ssn/#SOSAOntology) (Sensor, Observation, Sample, and Actuator) are W3C Recommendations for describing sensors, their observations, and the features they observe. SSN/SOSA is the standard vocabulary for IoT platforms, environmental monitoring systems, and scientific instrumentation.
+[SSN](https://www.w3.org/TR/vocab-ssn-2023/) (Semantic Sensor Network Ontology) and its lightweight core SOSA (Sensor, Observation, Sample, and Actuator) are the W3C vocabulary for describing sensors, their observations, and the features they observe. This section follows the SOSA/SSN 2023 edition. SSN/SOSA is the standard vocabulary for IoT platforms, environmental monitoring systems, and scientific instrumentation.
 
-jsonld-ex IoT annotations express sensor metadata — measurement values, units, uncertainties, calibration records, and aggregation parameters — inline on value objects. The SSN/SOSA mapping converts between these two representations: the compact inline form (jsonld-ex annotations) and the multi-node observation graph form (SOSA observations with associated sensors, procedures, results, and capabilities).
+jsonld-ex IoT annotations express sensor metadata (measurement values, units, uncertainties, calibration records, and aggregation parameters) inline on value objects. The SSN/SOSA mapping converts between these two representations: the compact inline form (jsonld-ex annotations) and the multi-node observation graph form (SOSA observations with associated sensors, procedures, results, and capabilities).
 
-Of the six mappings, SSN/SOSA produces the richest graph structure: a single annotated jsonld-ex value can expand into five or more SOSA/SSN nodes (Observation, Sensor, Procedure, Result, SystemCapability, Accuracy, FeatureOfInterest, ObservableProperty).
+Of the six mappings, SSN/SOSA produces the richest graph structure: a single annotated jsonld-ex value can expand into five or more SOSA/SSN nodes (Observation, Sensor, Procedure, result node, capability ObservationCollection and its member observations, FeatureOfInterest, Property).
+
+The 2023 edition deprecates or removes three terms the 2017 edition defined and earlier versions of this mapping emitted: `sosa:ObservableProperty` (replaced by `sosa:Property`), `sosa:Result` (no replacement class; structured results are typed with QUDT, see §7.4.4), and the `ssn-system:` module (replaced by the ObservationCollection pattern, see §7.4.6). The forward mapping emits only 2023 forms. The reverse mapping additionally accepts 2017-edition graphs on input, so data produced against the 2017 edition still parses.
 
 ### 7.1 Forward Algorithm
 
@@ -1121,7 +1123,7 @@ The forward algorithm converts a jsonld-ex annotated document to an SSN/SOSA obs
 **Procedure:**
 
 1. Initialize an empty output graph, a conversion report, and a sensor deduplication index (keyed by `@source` IRI).
-2. Construct an SSN/SOSA context containing the `sosa:`, `ssn:`, `ssn-system:`, `qudt:`, `xsd:`, `rdfs:`, and `jex:` namespace bindings. Preserve any namespace bindings from the input context that do not conflict with these.
+2. Construct an SSN/SOSA context containing the `sosa:`, `ssn:`, `sosa-cap:`, `qudt:`, `xsd:`, `rdfs:`, and `jex:` namespace bindings. Preserve any namespace bindings from the input context that do not conflict with these. (The 2017 `ssn-system:` binding is no longer emitted.)
 3. Create a `sosa:FeatureOfInterest` node from the document's `@id` and `@type`. If the document has an existing `@type`, the FeatureOfInterest node carries both `sosa:FeatureOfInterest` and the original type(s) in its `@type` array.
 4. Initialize an empty main node dict for non-annotated properties.
 5. For each property on the document (keys that do not start with `@`):
@@ -1130,18 +1132,17 @@ The forward algorithm converts a jsonld-ex annotated document to an SSN/SOSA obs
    c. If no IoT-relevant annotations are present (`@confidence`, `@source`, `@extractedAt`, `@method`, `@humanVerified`, `@measurementUncertainty`, `@unit`, `@calibratedAt`, `@calibrationMethod`, `@calibrationAuthority`, `@aggregationMethod`, `@aggregationWindow`, `@aggregationCount`), preserve the value on the main node unchanged and continue.
    d. Create a `sosa:Observation` node with a fresh blank node identifier.
    e. Link the observation to the FeatureOfInterest: `sosa:hasFeatureOfInterest → {"@id": foi_id}`.
-   f. Create a `sosa:ObservableProperty` node from the property key and link the observation to it: `sosa:observedProperty → {"@id": property_key}`.
-   g. **Result.** If `@unit` is present, create a structured `sosa:Result` node with `qudt:numericValue` and `qudt:unit`, and link the observation via `sosa:hasResult`. If `@unit` is absent, set `sosa:hasSimpleResult` directly on the observation.
-   h. **Result time.** If `@extractedAt` is present, set `sosa:resultTime` on the observation (typed as `xsd:dateTime`).
-   i. **Confidence.** If `@confidence` is present, set `jex:confidence` on the observation. SOSA has no native confidence concept.
-   j. **Sensor.** If `@source` is present, set `sosa:madeBySensor → {"@id": source_iri}` on the observation. Create a `sosa:Sensor` node for the source IRI if one has not already been created (sensor deduplication — see §7.4.2).
-   k. **Procedure.** If `@aggregationMethod` or `@method` is present (aggregation takes precedence), create a `sosa:Procedure` node with `rdfs:label` set to the method string. If `@aggregationWindow` or `@aggregationCount` is also present, attach them as `jex:aggregationWindow` and `jex:aggregationCount` on the procedure node. Link the observation via `sosa:usedProcedure`.
-   l. **System capability.** If any of `@measurementUncertainty`, `@calibratedAt`, `@calibrationMethod`, or `@calibrationAuthority` is present, and a sensor node exists:
-      - Create an `ssn-system:SystemCapability` node.
-      - If `@measurementUncertainty` is present, create an `ssn-system:Accuracy` node with `jex:value` set to the uncertainty value, and link it to the capability via `ssn-system:hasSystemProperty`.
-      - If calibration properties are present, attach them as `jex:calibratedAt`, `jex:calibrationMethod`, and `jex:calibrationAuthority` on the capability node.
-      - Link the capability to the sensor via `ssn-system:hasSystemCapability`.
-   m. Append the observation and all created nodes to the output graph. Increment the conversion report counters.
+   f. Create a `sosa:Property` node from the property key and link the observation to it: `sosa:observedProperty → {"@id": property_key}`. (The 2017 edition typed this node `sosa:ObservableProperty`; that class is deprecated in the 2023 edition.)
+   g. **Result.** If `@unit` is present, create a structured result node typed `qudt:QuantityValue` with `qudt:numericValue` and `qudt:unit`, and link the observation via `sosa:hasResult`. (The 2017 edition typed this node `sosa:Result`; that class is deprecated in the 2023 edition.) If `@unit` is absent, set `sosa:hasSimpleResult` directly on the observation.
+   h. **Result quality.** If `@measurementUncertainty` is present, create a quality node with `jex:value` set to the uncertainty value and link the observation to it via `sosa:resultQuality` (a term added in the 2023 edition). This step does not require a sensor.
+   i. **Result time.** If `@extractedAt` is present, set `sosa:resultTime` on the observation (typed as `xsd:dateTime`).
+   j. **Confidence.** If `@confidence` is present, set `jex:confidence` on the observation. SOSA has no native confidence concept.
+   k. **Sensor.** If `@source` is present, set `sosa:madeBySensor → {"@id": source_iri}` on the observation. Create a `sosa:Sensor` node for the source IRI if one has not already been created (sensor deduplication, see §7.4.2).
+   l. **Procedure.** If `@aggregationMethod` or `@method` is present (aggregation takes precedence), create a `sosa:Procedure` node with `rdfs:label` set to the method string. If `@aggregationWindow` or `@aggregationCount` is also present, attach them as `jex:aggregationWindow` and `jex:aggregationCount` on the procedure node. Link the observation via `sosa:usedProcedure`.
+   m. **System capability.** If any of `@measurementUncertainty`, `@calibratedAt`, `@calibrationMethod`, or `@calibrationAuthority` is present, and a sensor node exists:
+      - Get or create the sensor's capability collection: a `sosa:ObservationCollection` node with `sosa:hasFeatureOfInterest → {"@id": source_iri}` and an empty `sosa:hasMember` list. One collection is created per sensor IRI. Link it to the sensor via `sosa:hasSystemCapability`.
+      - For each capability parameter present, create a member `sosa:Observation` node with `sosa:hasFeatureOfInterest → {"@id": source_iri}`, `sosa:hasSimpleResult` set to the parameter value, and `sosa:observedProperty` selecting the parameter: `sosa-cap:Accuracy` for `@measurementUncertainty`, and the `jex:` property IRI (`jex:calibratedAt`, `jex:calibrationMethod`, `jex:calibrationAuthority`) for each calibration field. Append `{"@id": member_id}` to the collection's `sosa:hasMember` list.
+   n. Append the observation and all created nodes to the output graph. Increment the conversion report counters.
 6. Append all deduplicated sensor nodes to the output graph.
 7. If any observations were created, append the FeatureOfInterest node to the output graph.
 8. Insert the main node (non-annotated properties) at the beginning of the output graph.
@@ -1158,25 +1159,30 @@ The reverse algorithm converts an SSN/SOSA observation graph back to jsonld-ex i
 **Procedure:**
 
 1. Index all nodes in the `@graph` by their `@id`.
-2. Identify all `sosa:Observation` nodes (nodes whose `@type` includes `sosa:Observation`).
-3. If no observations are found, report an error and return the input unchanged.
-4. Determine the parent node from the `sosa:hasFeatureOfInterest` reference on the first observation. Set `@id` on the output document to the FeatureOfInterest IRI. Recover the original `@type` by extracting non-SOSA types from the FeatureOfInterest node's `@type` array.
-5. For each `sosa:Observation`, delegate to the observation-to-annotation converter (§7.2.1).
-6. Warn on unsupported SOSA node types present in the graph (§7.7).
-7. Return the reconstructed jsonld-ex document and the conversion report.
+2. Collect the `@id`s of all member observations referenced by any `sosa:hasMember` link (the capability collection pattern, §7.4.6). These observations describe a sensor, not a measured property, and are excluded from step 3.
+3. Identify all `sosa:Observation` nodes (nodes whose `@type` includes `sosa:Observation`) that are not capability member observations.
+4. If no observations are found, report an error and return the input unchanged.
+5. Determine the parent node from the `sosa:hasFeatureOfInterest` reference on the first observation. Set `@id` on the output document to the FeatureOfInterest IRI. Recover the original `@type` by extracting non-SOSA types from the FeatureOfInterest node's `@type` array.
+6. For each `sosa:Observation`, delegate to the observation-to-annotation converter (§7.2.1).
+7. Warn on unsupported SOSA node types present in the graph (§7.7).
+8. Return the reconstructed jsonld-ex document and the conversion report.
+
+Node types are not checked during reverse mapping: the converter reads links and values only. This is what makes 2017-edition graphs acceptable input. A property node typed `sosa:ObservableProperty`, a result node typed `sosa:Result`, and the 2017 capability chain in step 4 of §7.2.1 all parse unchanged.
 
 #### 7.2.1 Observation-to-Annotation Conversion
 
 For each `sosa:Observation` node:
 
 1. **Property key.** Extract `sosa:observedProperty` to determine the property key. If absent, emit a warning and skip.
-2. **Result value.** Check `sosa:hasResult` first (structured result): resolve the Result node and extract `qudt:numericValue` as the `@value` and `qudt:unit` as `@unit`. If no structured result, check `sosa:hasSimpleResult` for a plain value. If no result is found, emit a warning and skip.
+2. **Result value.** Check `sosa:hasResult` first (structured result): resolve the result node and extract `qudt:numericValue` as the `@value` and `qudt:unit` as `@unit`. The result node's `@type` is not checked, so both `qudt:QuantityValue` (2023) and `sosa:Result` (2017) nodes parse. If no structured result, check `sosa:hasSimpleResult` for a plain value. If no result is found, emit a warning and skip.
 3. **Confidence.** Read `jex:confidence` from the observation.
-4. **Source.** Read `sosa:madeBySensor` to obtain the sensor IRI, and set `@source`. If the sensor node has an `ssn-system:hasSystemCapability`, resolve the capability node:
-   - If the capability has `ssn-system:hasSystemProperty` referencing an `ssn-system:Accuracy` node, read `jex:value` from the Accuracy node and set `@measurementUncertainty`.
-5. **Extracted at.** Read `sosa:resultTime` and set `@extractedAt`.
-6. **Method.** Read `sosa:usedProcedure`, resolve the Procedure node, and extract `rdfs:label` as `@method`.
-7. Return the `(property_key, annotated_value)` pair.
+4. **Measurement uncertainty.** If the observation has `sosa:resultQuality`, resolve the quality node and read `jex:value` as `@measurementUncertainty`. This observation-scoped value takes precedence over the sensor capability value in step 5.
+5. **Source and capability.** Read `sosa:madeBySensor` to obtain the sensor IRI, and set `@source`. Then read the sensor's capability description, in whichever edition is present:
+   - 2023 form: if the sensor node has `sosa:hasSystemCapability`, resolve the `sosa:ObservationCollection` and read its member observations. A member whose `sosa:observedProperty` is `sosa-cap:Accuracy` gives `@measurementUncertainty` from its `sosa:hasSimpleResult` (only if step 4 did not already set it). Members whose `sosa:observedProperty` is `jex:calibratedAt`, `jex:calibrationMethod`, or `jex:calibrationAuthority` give the corresponding calibration annotation from their `sosa:hasSimpleResult`. Because the collection is sensor-scoped, these values are applied to every observation made by that sensor.
+   - 2017 form (legacy input): if the sensor node has `ssn-system:hasSystemCapability`, resolve the `ssn-system:SystemCapability` node. If it has `ssn-system:hasSystemProperty` referencing an `ssn-system:Accuracy` node, read `jex:value` from the Accuracy node and set `@measurementUncertainty` (only if not already set). Read `jex:calibratedAt`, `jex:calibrationMethod`, and `jex:calibrationAuthority` from the capability node and set the corresponding annotations.
+6. **Extracted at.** Read `sosa:resultTime` and set `@extractedAt`.
+7. **Method.** Read `sosa:usedProcedure`, resolve the Procedure node, and extract `rdfs:label` as `@method`.
+8. Return the `(property_key, annotated_value)` pair.
 
 ### 7.3 Mapping Table
 
@@ -1184,27 +1190,27 @@ The following table defines the complete mapping between jsonld-ex annotation ke
 
 | jsonld-ex Keyword | SSN/SOSA Equivalent | Direction | Notes |
 |-------------------|---------------------|-----------|-------|
-| `@value` (with `@unit`) | `sosa:hasResult` → `sosa:Result` + `qudt:numericValue` | Both | Structured result with QUDT unit |
+| `@value` (with `@unit`) | `sosa:hasResult` → `qudt:QuantityValue` + `qudt:numericValue` | Both | Structured result with QUDT unit. 2017 input may type the node `sosa:Result`; the type is not checked on input |
 | `@value` (without `@unit`) | `sosa:hasSimpleResult` | Both | Plain literal result |
 | `@source` | `sosa:madeBySensor` → `sosa:Sensor` | Both | Sensor IRI becomes the `@id` of the Sensor node |
 | `@extractedAt` | `sosa:resultTime` | Both | Typed as `xsd:dateTime` |
 | `@method` | `sosa:usedProcedure` → `sosa:Procedure` + `rdfs:label` | Both | Method string becomes the procedure's label |
 | `@confidence` | `jex:confidence` on `sosa:Observation` | Both | **No SOSA equivalent.** Preserved in `jex:` namespace |
-| `@unit` | `qudt:unit` on `sosa:Result` | Both | QUDT unit identifier |
-| `@measurementUncertainty` | `ssn-system:Accuracy` + `jex:value` on `ssn-system:SystemCapability` | Both | Accuracy node linked to Sensor via capability |
-| `@calibratedAt` | `jex:calibratedAt` on `ssn-system:SystemCapability` | Both | **No native SSN property.** Preserved in `jex:` namespace |
-| `@calibrationMethod` | `jex:calibrationMethod` on `ssn-system:SystemCapability` | Both | **No native SSN property.** Preserved in `jex:` namespace |
-| `@calibrationAuthority` | `jex:calibrationAuthority` on `ssn-system:SystemCapability` | Both | **No native SSN property.** Preserved in `jex:` namespace |
+| `@unit` | `qudt:unit` on `qudt:QuantityValue` | Both | QUDT unit identifier |
+| `@measurementUncertainty` | `sosa:resultQuality` → quality node with `jex:value` on the Observation; also a capability member observation with `sosa:observedProperty` = `sosa-cap:Accuracy` | Both | The resultQuality link is observation-scoped and takes precedence on input. 2017 input form: `ssn-system:Accuracy` chain (see §7.2.1) |
+| `@calibratedAt` | Capability member observation with `sosa:observedProperty` = `jex:calibratedAt` | Both | Member of the Sensor capability collection (§7.4.6). 2017 input form: `jex:calibratedAt` on the capability node |
+| `@calibrationMethod` | Capability member observation with `sosa:observedProperty` = `jex:calibrationMethod` | Both | Member of the Sensor capability collection (§7.4.6). 2017 input form: `jex:calibrationMethod` on the capability node |
+| `@calibrationAuthority` | Capability member observation with `sosa:observedProperty` = `jex:calibrationAuthority` | Both | Member of the Sensor capability collection (§7.4.6). 2017 input form: `jex:calibrationAuthority` on the capability node |
 | `@aggregationMethod` | `sosa:usedProcedure` → `sosa:Procedure` + `rdfs:label` | Forward | Takes precedence over `@method` for procedure label |
 | `@aggregationWindow` | `jex:aggregationWindow` on `sosa:Procedure` | Forward | **No native SOSA property.** Preserved in `jex:` namespace |
 | `@aggregationCount` | `jex:aggregationCount` on `sosa:Procedure` | Forward | **No native SOSA property.** Preserved in `jex:` namespace |
 | `@humanVerified` | *(not mapped)* | N/A | Human verification is a provenance concept, not an observation concept. Use the PROV-O mapping (§3) |
 | parent `@id`/`@type` | `sosa:hasFeatureOfInterest` → `sosa:FeatureOfInterest` | Both | The document's subject becomes the feature being observed |
-| property key | `sosa:observedProperty` → `sosa:ObservableProperty` | Both | The JSON-LD property key becomes the observable property IRI |
+| property key | `sosa:observedProperty` → `sosa:Property` | Both | The JSON-LD property key becomes the property IRI. 2017 input may type the node `sosa:ObservableProperty`; the type is not checked on input |
 
 ### 7.4 Node Construction Detail
 
-The forward mapping creates up to eight distinct SSN/SOSA node types from a single annotated jsonld-ex value. This section describes each node type and the conditions under which it is generated.
+The forward mapping creates several distinct node types from a single annotated jsonld-ex value. This section describes each node type and the conditions under which it is generated.
 
 #### 7.4.1 sosa:Observation
 
@@ -1251,22 +1257,22 @@ Created when `@method` or `@aggregationMethod` is present. If `@aggregationMetho
 }
 ```
 
-#### 7.4.4 sosa:Result
+#### 7.4.4 qudt:QuantityValue (structured result)
 
-Created when `@unit` is present. The result node carries the numeric value via `qudt:numericValue` and the unit via `qudt:unit`. When `@unit` is absent, the value is attached directly to the observation as `sosa:hasSimpleResult` and no Result node is created.
+Created when `@unit` is present. The result node carries the numeric value via `qudt:numericValue` and the unit via `qudt:unit`, and is typed `qudt:QuantityValue`, the QUDT class defined by exactly those two properties. The 2023 edition deprecates `sosa:Result`, which earlier versions of this mapping used as the node type; `sosa:hasResult` itself is unchanged and its 2023 range is any object. When `@unit` is absent, the value is attached directly to the observation as `sosa:hasSimpleResult` and no result node is created.
 
 ```json
 {
   "@id": "_:result-c9d0e1f2",
-  "@type": "sosa:Result",
+  "@type": "qudt:QuantityValue",
   "qudt:numericValue": 22.5,
   "qudt:unit": "http://qudt.org/vocab/unit/DEG_C"
 }
 ```
 
-#### 7.4.5 sosa:FeatureOfInterest and sosa:ObservableProperty
+#### 7.4.5 sosa:FeatureOfInterest and sosa:Property
 
-The FeatureOfInterest is created from the document's `@id` and `@type`. It represents the real-world entity being observed (e.g., a building, a patient, a machine). The ObservableProperty is created from the property key of the annotated value (e.g., `http://schema.org/temperature`).
+The FeatureOfInterest is created from the document's `@id` and `@type`. It represents the real-world entity being observed (e.g., a building, a patient, a machine). The Property is created from the property key of the annotated value (e.g., `http://schema.org/temperature`). The 2023 edition deprecates the 2017 specializations `sosa:ObservableProperty` and `sosa:ActuatableProperty` in favour of the general `sosa:Property`, and the 2023 range of `sosa:observedProperty` is `sosa:Property`.
 
 ```json
 {
@@ -1278,34 +1284,60 @@ The FeatureOfInterest is created from the document's `@id` and `@type`. It repre
 ```json
 {
   "@id": "http://schema.org/temperature",
-  "@type": "sosa:ObservableProperty"
+  "@type": "sosa:Property"
 }
 ```
 
-#### 7.4.6 ssn-system:SystemCapability and ssn-system:Accuracy
+#### 7.4.6 sosa:ObservationCollection (system capability)
 
-Created when measurement uncertainty or calibration metadata is present **and** a sensor node exists. The SystemCapability node groups instrument-level metadata and is linked to the sensor.
+Created when measurement uncertainty or calibration metadata is present **and** a sensor node exists. The 2023 System Capabilities module removes the 2017 `ssn-system:` class hierarchy entirely: a capability description is now an `sosa:Observation` or `sosa:ObservationCollection` about the system, linked from the system with `sosa:hasSystemCapability`, with one member observation per capability parameter. The collection's `sosa:hasFeatureOfInterest` is the sensor, matching the definition of `sosa:hasSystemCapability` as a subproperty of `sosa:isFeatureOfInterestOf`. One collection is created per sensor and is shared by all observations made by that sensor in the document.
 
 ```json
 {
   "@id": "_:cap-d3e4f5a6",
-  "@type": "ssn-system:SystemCapability",
-  "ssn-system:hasSystemProperty": {"@id": "_:acc-b7c8d9e0"},
-  "jex:calibratedAt": "2026-01-01T00:00:00Z",
-  "jex:calibrationMethod": "NIST traceable",
-  "jex:calibrationAuthority": "https://www.nist.gov"
+  "@type": "sosa:ObservationCollection",
+  "sosa:hasFeatureOfInterest": {"@id": "https://sensor.example.org/thermostat-1"},
+  "sosa:hasMember": [
+    {"@id": "_:capobs-a1b2c3d4"},
+    {"@id": "_:capobs-e5f6a7b8"}
+  ]
 }
 ```
 
 ```json
 {
-  "@id": "_:acc-b7c8d9e0",
-  "@type": "ssn-system:Accuracy",
+  "@id": "_:capobs-a1b2c3d4",
+  "@type": "sosa:Observation",
+  "sosa:hasFeatureOfInterest": {"@id": "https://sensor.example.org/thermostat-1"},
+  "sosa:observedProperty": {"@id": "sosa-cap:Accuracy"},
+  "sosa:hasSimpleResult": 0.5
+}
+```
+
+```json
+{
+  "@id": "_:capobs-e5f6a7b8",
+  "@type": "sosa:Observation",
+  "sosa:hasFeatureOfInterest": {"@id": "https://sensor.example.org/thermostat-1"},
+  "sosa:observedProperty": {"@id": "jex:calibratedAt"},
+  "sosa:hasSimpleResult": "2026-01-01T00:00:00Z"
+}
+```
+
+The measurement uncertainty member selects `sosa-cap:Accuracy` as its observed property. `sosa-cap:` is the 2023 edition's sample capability-property vocabulary; it is explicitly non-normative and illustrative, and Accuracy survives in the 2023 edition only in that form. Calibration fields have no 2023 capability term, so their member observations select the corresponding `jex:` property IRI instead, and the value rides in `sosa:hasSimpleResult` in both cases.
+
+#### 7.4.7 sosa:resultQuality (result quality node)
+
+Created when `@measurementUncertainty` is present, whether or not a sensor exists. `sosa:resultQuality` is a term added in the 2023 edition (marked non-normative, pending implementation experience), relating an observation to information about the quality of its result. The quality node carries the numeric uncertainty in `jex:value`; the 2023 edition defines no class for the quality information node, so the node is untyped.
+
+```json
+{
+  "@id": "_:quality-f0a1b2c3",
   "jex:value": 0.5
 }
 ```
 
-The Accuracy node models the measurement uncertainty. Its `jex:value` carries the numeric uncertainty value from `@measurementUncertainty`. The SSN ontology defines `ssn-system:Accuracy` as a system property but does not prescribe a specific property for the numeric uncertainty value, so the `jex:` namespace is used.
+The observation links to it with `sosa:resultQuality`. This is the observation-scoped carrier of `@measurementUncertainty`; the capability member observation in §7.4.6 carries the same value at sensor scope.
 
 ### 7.5 Worked Example
 
@@ -1337,7 +1369,7 @@ The Accuracy node models the measurement uncertainty. Its `jex:value` carries th
   "@context": {
     "sosa": "http://www.w3.org/ns/sosa/",
     "ssn": "http://www.w3.org/ns/ssn/",
-    "ssn-system": "http://www.w3.org/ns/ssn/systems/",
+    "sosa-cap": "http://www.w3.org/ns/sosa/system-capability-properties#",
     "qudt": "http://qudt.org/schema/qudt/",
     "xsd": "http://www.w3.org/2001/XMLSchema#",
     "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
@@ -1350,13 +1382,17 @@ The Accuracy node models the measurement uncertainty. Its `jex:value` carries th
     },
     {
       "@id": "http://schema.org/temperature",
-      "@type": "sosa:ObservableProperty"
+      "@type": "sosa:Property"
     },
     {
       "@id": "_:result-c9d0e1f2",
-      "@type": "sosa:Result",
+      "@type": "qudt:QuantityValue",
       "qudt:numericValue": 22.5,
       "qudt:unit": "http://qudt.org/vocab/unit/DEG_C"
+    },
+    {
+      "@id": "_:quality-f0a1b2c3",
+      "jsonld-ex:value": 0.5
     },
     {
       "@id": "_:proc-e5f6a7b8",
@@ -1364,21 +1400,35 @@ The Accuracy node models the measurement uncertainty. Its `jex:value` carries th
       "rdfs:label": "digital thermometer"
     },
     {
-      "@id": "_:acc-b7c8d9e0",
-      "@type": "ssn-system:Accuracy",
-      "jsonld-ex:value": 0.5
-    },
-    {
       "@id": "_:cap-d3e4f5a6",
-      "@type": "ssn-system:SystemCapability",
-      "ssn-system:hasSystemProperty": {"@id": "_:acc-b7c8d9e0"},
-      "jsonld-ex:calibratedAt": "2026-01-01T00:00:00Z",
-      "jsonld-ex:calibrationMethod": "NIST traceable"
+      "@type": "sosa:ObservationCollection",
+      "sosa:hasFeatureOfInterest": {"@id": "https://sensor.example.org/thermostat-1"},
+      "sosa:hasMember": [
+        {"@id": "_:capobs-a1b2c3d4"},
+        {"@id": "_:capobs-e5f6a7b8"},
+        {"@id": "_:capobs-c9d0e1f2"}
+      ]
     },
     {
-      "@id": "https://sensor.example.org/thermostat-1",
-      "@type": "sosa:Sensor",
-      "ssn-system:hasSystemCapability": {"@id": "_:cap-d3e4f5a6"}
+      "@id": "_:capobs-a1b2c3d4",
+      "@type": "sosa:Observation",
+      "sosa:hasFeatureOfInterest": {"@id": "https://sensor.example.org/thermostat-1"},
+      "sosa:observedProperty": {"@id": "sosa-cap:Accuracy"},
+      "sosa:hasSimpleResult": 0.5
+    },
+    {
+      "@id": "_:capobs-e5f6a7b8",
+      "@type": "sosa:Observation",
+      "sosa:hasFeatureOfInterest": {"@id": "https://sensor.example.org/thermostat-1"},
+      "sosa:observedProperty": {"@id": "jsonld-ex:calibratedAt"},
+      "sosa:hasSimpleResult": "2026-01-01T00:00:00Z"
+    },
+    {
+      "@id": "_:capobs-c9d0e1f2",
+      "@type": "sosa:Observation",
+      "sosa:hasFeatureOfInterest": {"@id": "https://sensor.example.org/thermostat-1"},
+      "sosa:observedProperty": {"@id": "jsonld-ex:calibrationMethod"},
+      "sosa:hasSimpleResult": "NIST traceable"
     },
     {
       "@id": "_:obs-a1b2c3d4",
@@ -1386,10 +1436,16 @@ The Accuracy node models the measurement uncertainty. Its `jex:value` carries th
       "sosa:hasFeatureOfInterest": {"@id": "http://example.org/building-1"},
       "sosa:observedProperty": {"@id": "http://schema.org/temperature"},
       "sosa:hasResult": {"@id": "_:result-c9d0e1f2"},
+      "sosa:resultQuality": {"@id": "_:quality-f0a1b2c3"},
       "sosa:resultTime": {"@value": "2026-01-15T10:30:00Z", "@type": "xsd:dateTime"},
       "sosa:madeBySensor": {"@id": "https://sensor.example.org/thermostat-1"},
       "sosa:usedProcedure": {"@id": "_:proc-e5f6a7b8"},
       "jsonld-ex:confidence": 0.95
+    },
+    {
+      "@id": "https://sensor.example.org/thermostat-1",
+      "@type": "sosa:Sensor",
+      "sosa:hasSystemCapability": {"@id": "_:cap-d3e4f5a6"}
     },
     {
       "@id": "http://example.org/building-1",
@@ -1399,7 +1455,7 @@ The Accuracy node models the measurement uncertainty. Its `jex:value` carries th
 }
 ```
 
-The jsonld-ex input is 11 lines of annotation content on a single value object. The SSN/SOSA output requires 8 graph nodes and approximately 24 triples to express the same sensor metadata. This expansion ratio (~3×) reflects the SSN/SOSA ontology's design: each aspect of an observation (the sensor, the procedure, the result, the capability, the accuracy) is modeled as a separate resource with explicit relationships.
+The jsonld-ex input is 11 lines of annotation content on a single value object. The SSN/SOSA output requires 12 graph nodes to express the same sensor metadata. This expansion reflects the SSN/SOSA ontology's design: each aspect of an observation (the sensor, the procedure, the result, the result quality, the capability collection and its member observations) is modeled as a separate resource with explicit relationships.
 
 ### 7.6 Cross-Reference to Temporal Extensions
 
@@ -1434,8 +1490,9 @@ The following invariants hold for SSN/SOSA round-trips:
    - The `@value` literal MUST be identical.
    - `@source`, `@extractedAt`, and `@method` MUST be preserved through the Sensor, resultTime, and Procedure nodes respectively.
    - `@confidence` MUST be preserved via the `jex:confidence` annotation on the Observation node.
-   - `@unit` MUST be preserved through the QUDT-typed Result node.
-   - `@measurementUncertainty` MUST be preserved through the SystemCapability → Accuracy chain.
+   - `@unit` MUST be preserved through the `qudt:QuantityValue` result node.
+   - `@measurementUncertainty` MUST be preserved through `sosa:resultQuality` on the Observation node, and is mirrored in the capability collection when a sensor is present.
+   - `@calibratedAt`, `@calibrationMethod`, and `@calibrationAuthority` MUST be preserved through the capability collection member observations when a sensor is present.
    - The document's `@id` and non-SOSA `@type` MUST be recoverable from the FeatureOfInterest node.
 
 2. **Reverse-then-forward.** For any SSN/SOSA document `S` that was produced by `to_ssn`, let `D = from_ssn(S)` and `S' = to_ssn(D)`. Then:
@@ -1444,9 +1501,9 @@ The following invariants hold for SSN/SOSA round-trips:
 
 3. **Sensor deduplication stability.** If multiple annotated values in `D` reference the same `@source` IRI, the forward mapping creates a single `sosa:Sensor` node. The reverse mapping sets `@source` to the sensor's `@id` on each reconstructed value. The sensor identity is preserved, but the number of Sensor nodes in `S'` MAY differ from `S` if the intermediate document `D` was modified.
 
-4. **Blank node identifiers.** Observation, procedure, result, capability, and accuracy nodes use generated blank node identifiers. Round-trip equivalence is semantic — blank node identifiers MAY differ between the input and output.
+4. **Blank node identifiers.** Observation, procedure, result, result quality, capability collection, and capability member nodes use generated blank node identifiers. Round-trip equivalence is semantic; blank node identifiers MAY differ between the input and output.
 
-5. **Calibration metadata.** The `@calibratedAt`, `@calibrationMethod`, and `@calibrationAuthority` annotations are preserved in the `jex:` namespace on the SystemCapability node. The current reverse mapping does not extract calibration properties from capability nodes. This is a known asymmetry: calibration metadata survives a forward-then-reverse round-trip only if the reverse mapping is extended to read `jex:` properties from capability nodes.
+5. **Calibration metadata.** The `@calibratedAt`, `@calibrationMethod`, and `@calibrationAuthority` annotations are preserved as member observations of the capability collection, with the `jex:` property IRI as each member's `sosa:observedProperty`. The reverse mapping extracts them from the collection, so calibration metadata survives a forward-then-reverse round-trip. (Before the 2023 migration, calibration fields were written as `jex:` properties on a SystemCapability node and the reverse mapping did not extract them; 2017-form input of that shape is still accepted, see §7.2.1.)
 
 6. **Aggregation metadata.** The `@aggregationMethod` becomes the procedure label, while `@aggregationWindow` and `@aggregationCount` are preserved as `jex:` properties on the Procedure node. The current reverse mapping extracts only the procedure label as `@method` and does not reconstruct the aggregation-specific keywords. This is a known asymmetry documented in §7.9.
 
@@ -1456,7 +1513,7 @@ The SSN/SOSA mapping has the following known limitations:
 
 1. **No SOSA equivalent for `@confidence`.** SOSA models measurement quality through system capabilities (accuracy, precision, sensitivity), not through belief strength. The confidence value is preserved in the `jex:` namespace on the Observation node, but a SOSA consumer that does not recognize the `jex:` namespace will ignore it.
 
-2. **Calibration round-trip asymmetry.** The forward mapping places calibration metadata (`@calibratedAt`, `@calibrationMethod`, `@calibrationAuthority`) on the SystemCapability node using `jex:` properties. The reverse mapping does not currently extract these properties from capability nodes. A forward-then-reverse round-trip will lose calibration metadata. This is a known gap in the reference implementation.
+2. **Calibration is sensor-scoped in the graph form.** Calibration metadata and the capability form of `@measurementUncertainty` live on the sensor's capability collection, not on the individual observation. If several annotated values in one document share a sensor but carry different calibration values, the collection accumulates one member observation per value, and the reverse mapping applies the recovered calibration values to every observation made by that sensor. The observation-scoped `sosa:resultQuality` carrier of `@measurementUncertainty` is not affected by this and takes precedence on input. A related constraint: the capability collection is only emitted when a sensor (`@source`) is present; calibration annotations on a value without `@source` have no graph carrier and are lost in the forward mapping, while `@measurementUncertainty` still survives via `sosa:resultQuality`.
 
 3. **Aggregation round-trip asymmetry.** The forward mapping uses `@aggregationMethod` as the Procedure label and attaches `@aggregationWindow`/`@aggregationCount` as `jex:` properties on the Procedure node. The reverse mapping reconstructs only `@method` from the label and does not distinguish aggregation procedures from other procedures. A forward-then-reverse round-trip will convert `@aggregationMethod` to `@method` and lose `@aggregationWindow`/`@aggregationCount`.
 
@@ -1469,6 +1526,8 @@ The SSN/SOSA mapping has the following known limitations:
 7. **QUDT unit validation.** The forward mapping copies the `@unit` value to `qudt:unit` without validating that it is a recognized QUDT unit IRI. Invalid unit identifiers will be preserved faithfully but will not be resolvable against the QUDT ontology.
 
 8. **Annotation keywords not mapped.** The following jsonld-ex annotation keywords have no SSN/SOSA mapping and are not preserved during conversion: `@derivedFrom`, `@delegatedBy`, `@invalidatedAt`, `@invalidationReason`, `@mediaType`, `@contentUrl`, `@contentHash`, `@translatedFrom`, `@translationModel`. These keywords are specific to provenance and content metadata use cases and are covered by the PROV-O mapping (§3) and RDF-star mapping (§6).
+
+9. **Non-normative 2023 terms.** Two parts of the 2023 output rest on terms the 2023 edition itself marks non-normative: `sosa-cap:Accuracy` (a sample vocabulary term, explicitly illustrative) for the capability form of `@measurementUncertainty`, and `sosa:resultQuality` (marked pending implementation experience) for its observation-scoped form. If the SOSA/SSN editors change or drop either term in a later edition, this mapping will need a corresponding revision.
 
 ---
 
@@ -1962,7 +2021,7 @@ The following normative and informative references are cited in this specificati
 
 - **[RDF 1.2 Concepts]** R. Cyganiak, D. Wood, M. Lanthaler. *RDF 1.2 Concepts and Abstract Syntax.* W3C Working Draft. https://www.w3.org/TR/rdf12-concepts/
 
-- **[SSN/SOSA]** A. Haller, K. Janowicz, S. Cox, D. Le Phuoc, K. Taylor, M. Lefrançois. *Semantic Sensor Network Ontology.* W3C Recommendation, 19 October 2017. https://www.w3.org/TR/vocab-ssn/
+- **[SSN/SOSA]** *Semantic Sensor Network Ontology.* W3C, 2023 edition. https://www.w3.org/TR/vocab-ssn-2023/
 
 - **[RFC 2119]** S. Bradner. *Key words for use in RFCs to Indicate Requirement Levels.* IETF, March 1997. https://www.rfc-editor.org/rfc/rfc2119
 
